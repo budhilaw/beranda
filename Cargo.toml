@@ -34,6 +34,7 @@ webp = { version = "0.3.1", default-features = false }
 [dev-dependencies]
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+tokio = { version = "1.54.1", features = ["test-util"] }
 
 [profile.release]
 opt-level = 3

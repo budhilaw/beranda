@@ -562,7 +562,10 @@ async fn two_step_sign_in() {
 async fn the_e_mail_address_signs_in_too() {
     let site = Site::new().await;
     let cookie = site.owner().await;
-    site.post("/admin/settings", "section=links&email=Owner%40Example.com", Some(&cookie)).await;
+    let saved = site
+        .post("/admin/profile", &format!("name=Test+Owner&username=owner&email=Owner%40Example.com&current={PASSWORD}"), Some(&cookie))
+        .await;
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
     let by = |name: &'static str| {
         let site = &site;
         async move { site.post("/admin/login", &format!("username={name}&password={PASSWORD}"), None).await.status() }
@@ -1001,4 +1004,1400 @@ async fn the_api_speaks_both_protocol_revisions() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let res = site.mcp_with(Some(&key), serde_json::json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }]), &[]).await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST, "no batches");
+}
+
+impl Site {
+    /// Signs in and returns the session cookie.
+    async fn sign_in(&self, username: &str, password: &str) -> String {
+        let res = self.post("/admin/login", &format!("username={username}&password={password}"), None).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER, "sign-in as {username}");
+        cookie_of(&res)
+    }
+
+    /// Adds an author as the owner, opens their invitation and returns their session cookie.
+    async fn author(&self, owner: &str, name: &str, username: &str, email: &str) -> String {
+        let form = format!("name={}&username={username}&email={}", encode(name), encode(email));
+        let res = self.post("/admin/authors", &form, Some(owner)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store", "a page with a sign-in link is never cached");
+        let page = text(res).await;
+        let token = between(&page, "/admin/reset?token=", "<").to_string();
+        let set = self.post("/admin/reset", &format!("token={token}&new={AUTHOR_PASSWORD}&confirm={AUTHOR_PASSWORD}"), None).await;
+        assert_eq!(location(&set), "/admin/login?e=welcome");
+        self.sign_in(username, AUTHOR_PASSWORD).await
+    }
+
+    async fn write(&self, cookie: &str, title: &str, action: &str) -> i64 {
+        let form = format!(
+            "kind=blog&title={}&summary=A+short+summary&body_md=Body+text+here&tags=rust&comments_open=on&action={action}",
+            encode(title)
+        );
+        let res = self.post("/admin/posts/new", &form, Some(cookie)).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        between(location(&res), "/admin/posts/", "?").parse().unwrap()
+    }
+}
+
+const AUTHOR_PASSWORD: &str = "another-long-password";
+
+#[tokio::test]
+async fn an_author_is_invited_and_writes_only_their_own_posts() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let owners_post = site.write(&owner, "Owner post", "publish").await;
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+
+    let mine = site.write(&rina, "Rina writes", "publish").await;
+    let list = text(site.get("/admin/posts?kind=blog", Some(&rina)).await).await;
+    assert!(list.contains("Rina writes") && !list.contains("Owner post"), "an author sees only their own posts");
+    let all = text(site.get("/admin/posts?kind=blog", Some(&owner)).await).await;
+    assert!(
+        all.contains("Rina writes") && all.contains("Owner post") && all.contains("· Rina Wijaya"),
+        "the owner sees every post and who wrote it"
+    );
+
+    assert_eq!(site.get(&format!("/admin/posts/{owners_post}"), Some(&rina)).await.status(), StatusCode::NOT_FOUND);
+    let edit = site.post(&format!("/admin/posts/{owners_post}"), "kind=blog&title=Taken+over&action=save", Some(&rina)).await;
+    assert_eq!(edit.status(), StatusCode::NOT_FOUND);
+    let bad = site.post(&format!("/admin/posts/{owners_post}"), "kind=blog&title=&action=save", Some(&rina)).await;
+    assert_eq!(bad.status(), StatusCode::NOT_FOUND, "a form with a mistake in it gives nothing away either");
+    assert_eq!(site.post(&format!("/admin/posts/{owners_post}/delete"), "", Some(&rina)).await.status(), StatusCode::NOT_FOUND);
+    assert!(text(site.get("/blog/owner-post", None).await).await.contains("Owner post"), "the owner's post is untouched");
+
+    assert_eq!(site.get(&format!("/admin/posts/{mine}"), Some(&rina)).await.status(), StatusCode::OK);
+    assert_eq!(site.get(&format!("/admin/posts/{mine}"), Some(&owner)).await.status(), StatusCode::OK, "the owner can edit anyone's post");
+    assert_eq!(site.post(&format!("/admin/posts/{mine}/delete"), "", Some(&rina)).await.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn an_author_is_kept_out_of_everything_but_writing() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let key = site.key(&owner, "Watcher", &["read"]).await;
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "").await;
+
+    for path in ["/admin/gallery", "/admin/comments", "/admin/posts?kind=work", "/admin/posts/new?kind=work", "/admin/backup/status"] {
+        assert_eq!(site.get(path, Some(&rina)).await.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let closed = [
+        ("/admin/settings", "section=home&name=Hijacked".to_string()),
+        ("/admin/settings", "section=mail&smtp_host=evil.example.com&smtp_port=465&smtp_from=a%40example.com".to_string()),
+        ("/admin/keys", format!("name=Mine&days=7&scope=write&current={AUTHOR_PASSWORD}")),
+        ("/admin/keys/revoke", "id=1".to_string()),
+        ("/admin/backup", format!("current={AUTHOR_PASSWORD}")),
+        ("/admin/backup/run", String::new()),
+        ("/admin/mail/test", String::new()),
+        ("/admin/authors", "name=Friend&username=friend".to_string()),
+        ("/admin/authors/1/link", String::new()),
+        ("/admin/authors/1/remove", String::new()),
+        ("/admin/comments/1", "action=approve".to_string()),
+        ("/admin/gallery", "order=".to_string()),
+        ("/admin/media/1/delete", String::new()),
+        ("/admin/media/1", "alt=changed".to_string()),
+        ("/admin/posts/new", "kind=work&title=Portfolio+piece&action=publish".to_string()),
+    ];
+    for (path, form) in closed {
+        assert_eq!(site.post(path, &form, Some(&rina)).await.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    assert!(text(site.get("/", None).await).await.contains("Test Owner"), "the site's name is unchanged");
+    let (failed, _) = site.tool(&key, "list_posts", serde_json::json!({ "kind": "blog" })).await;
+    assert!(!failed, "the owner's key still works");
+
+    let page = text(site.get("/admin/settings?tab=keys", Some(&rina)).await).await;
+    assert!(page.contains("action=\"/admin/profile\"") && !page.contains("API keys"), "an owner-only tab falls back to the profile");
+    assert!(!page.contains("tab=backup") && !page.contains("tab=authors") && page.contains("tab=security"));
+    let home = text(site.get("/admin", Some(&rina)).await).await;
+    assert!(!home.contains("/admin/comments") && !home.contains("/admin/gallery") && !home.contains("kind=work"));
+    assert!(!home.contains("Comments waiting"));
+
+    assert_eq!(site.upload("photo.jpg", &jpeg(300, 200), &rina).await.status(), StatusCode::SEE_OTHER, "authors can upload");
+    let media = text(site.get("/admin/media", Some(&rina)).await).await;
+    assert!(media.contains("photo.jpg") && !media.contains("Describe or delete"));
+}
+
+#[tokio::test]
+async fn authors_get_a_page_and_a_byline() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.write(&owner, "Solo post", "publish").await;
+    let alone = text(site.get("/blog/solo-post", None).await).await;
+    assert!(!alone.contains("rel=\"author\""), "one account means no byline");
+    assert_eq!(site.get("/author/test-owner", None).await.status(), StatusCode::OK);
+
+    let form = "name=Rina+Wijaya&username=rina&email=rina%40example.com";
+    let invited = text(site.post("/admin/authors", form, Some(&owner)).await).await;
+    assert_eq!(site.get("/author/rina-wijaya", None).await.status(), StatusCode::NOT_FOUND, "no page before the invitation is used");
+    let token = between(&invited, "/admin/reset?token=", "<").to_string();
+    site.post("/admin/reset", &format!("token={token}&new={AUTHOR_PASSWORD}&confirm={AUTHOR_PASSWORD}"), None).await;
+    let rina = site.sign_in("rina", AUTHOR_PASSWORD).await;
+    site.write(&rina, "Field notes", "publish").await;
+    site.write(&rina, "Still a draft", "save").await;
+
+    let photo = site.upload("me.jpg", &jpeg(400, 400), &rina).await;
+    assert_eq!(photo.status(), StatusCode::SEE_OTHER);
+    let profile = "name=Rina+Wijaya&username=rina&email=rina%40example.com&bio=Writes+about+%3Cb%3Erivers%3C%2Fb%3E.&avatar_id=1";
+    assert_eq!(site.post("/admin/profile", profile, Some(&rina)).await.status(), StatusCode::SEE_OTHER);
+
+    let page = text(site.get("/author/rina-wijaya", None).await).await;
+    assert!(page.contains("<h1 class=\"display h1\">Rina Wijaya</h1>") && page.contains("Field notes"));
+    assert!(!page.contains("Still a draft") && !page.contains("Solo post"));
+    assert!(page.contains("Writes about &#60;b&#62;rivers") || page.contains("Writes about &lt;b&gt;rivers"), "the bio is escaped");
+    assert!(!page.contains("rina@example.com"), "the e-mail address never shows");
+    assert!(page.contains("class=\"author-photo\" src=\"/media/"));
+    assert!(page.contains("\"@type\":\"ProfilePage\"") && page.contains("og:type\" content=\"profile\""));
+
+    let post = text(site.get("/blog/field-notes", None).await).await;
+    assert!(post.contains("By <a rel=\"author\" href=\"/author/rina-wijaya\">Rina Wijaya</a>"));
+    assert!(text(site.get("/blog", None).await).await.contains("· Rina Wijaya"));
+    assert_eq!(site.get("/author/nobody", None).await.status(), StatusCode::NOT_FOUND);
+
+    let draft = site.get("/blog/still-a-draft", Some(&rina)).await;
+    assert_eq!(draft.status(), StatusCode::OK, "an author previews their own draft");
+    site.write(&owner, "Owner draft", "save").await;
+    assert_eq!(site.get("/blog/owner-draft", Some(&rina)).await.status(), StatusCode::NOT_FOUND, "but not someone else's");
+    assert_eq!(site.get("/blog/still-a-draft", Some(&owner)).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_comment_from_an_authors_address_links_to_their_page() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Open thread").await;
+    site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+
+    let c = beranda_test_comment(&site, "Rina", "RINA@example.com", "From the author").await;
+    assert_eq!(c, StatusCode::SEE_OTHER);
+    let c = beranda_test_comment(&site, "Stranger", "someone@example.com", "From a reader").await;
+    assert_eq!(c, StatusCode::SEE_OTHER);
+
+    let queue = text(site.get("/admin/comments", Some(&owner)).await).await;
+    assert_eq!(queue.matches("belongs to an author").count(), 1, "the moderator is told before approving");
+    for id in [1, 2] {
+        site.post(&format!("/admin/comments/{id}"), "action=approve", Some(&owner)).await;
+    }
+    let page = text(site.get("/blog/open-thread", None).await).await;
+    assert!(page.contains("<a href=\"/author/rina-wijaya\">Rina</a></strong> <span class=\"tag-author\">Author</span>"));
+    assert!(page.contains("<strong>Stranger</strong>"));
+    assert!(!page.contains("example.com\"") && !page.contains("RINA@"), "addresses stay private");
+}
+
+/// Posts a comment the way the page's own form would, after the three-second wait it enforces.
+async fn beranda_test_comment(site: &Site, name: &str, email: &str, body: &str) -> StatusCode {
+    let page = text(site.get("/blog/open-thread", None).await).await;
+    let (ts, sig) = (hidden_field(&page, "ts"), hidden_field(&page, "sig"));
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let form = format!("name={}&email={}&body={}&ts={ts}&sig={sig}", encode(name), encode(email), encode(body));
+    site.post("/blog/open-thread", &form, None).await.status()
+}
+
+#[tokio::test]
+async fn the_owner_manages_authors() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let add = |form: &'static str| {
+        let (site, owner) = (&site, &owner);
+        async move { site.post("/admin/authors", form, Some(owner)).await.status() }
+    };
+    assert_eq!(add("name=&username=x").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(add("name=Ok&username=has+space").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(add("name=Ok&username=OWNER").await, StatusCode::UNPROCESSABLE_ENTITY, "usernames are unique whatever the case");
+    assert_eq!(add("name=Ok&username=fine&email=not-an-address").await, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    assert_eq!(
+        add("name=Other&username=other&email=RINA%40example.com").await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "one account per address"
+    );
+    assert_eq!(add("name=Rina+Wijaya&username=rina2").await, StatusCode::OK);
+    let list = text(site.get("/admin/settings?tab=authors", Some(&owner)).await).await;
+    assert!(list.contains("Invited") && list.contains("Password only") && list.contains("/author/rina-wijaya"));
+    assert_eq!(site.get("/author/rina-wijaya-2", None).await.status(), StatusCode::NOT_FOUND);
+
+    site.write(&rina, "Kept after leaving", "publish").await;
+    let relink = site.post("/admin/authors/2/link", "", Some(&owner)).await;
+    assert_eq!(relink.status(), StatusCode::OK);
+    let token = between(&text(relink).await, "/admin/reset?token=", "<").to_string();
+    let set = site.post("/admin/reset", &format!("token={token}&new=a-brand-new-password&confirm=a-brand-new-password"), None).await;
+    assert_eq!(location(&set), "/admin/login?e=reset");
+    assert!(site.get("/admin", Some(&rina)).await.status().is_redirection(), "a reset signs the old sessions out");
+    let rina = site.sign_in("rina", "a-brand-new-password").await;
+
+    assert_eq!(site.post("/admin/authors/1/link", "", Some(&owner)).await.status(), StatusCode::NOT_FOUND, "the owner has no such link");
+    assert_eq!(site.post("/admin/authors/1/remove", "", Some(&owner)).await.status(), StatusCode::NOT_FOUND, "the owner can't be removed");
+    assert_eq!(site.post("/admin/authors/99/remove", "", Some(&owner)).await.status(), StatusCode::NOT_FOUND);
+
+    let gone = site.post("/admin/authors/2/remove", "", Some(&owner)).await;
+    assert_eq!(location(&gone), "/admin/settings?tab=authors&n=author_removed");
+    assert!(site.get("/admin", Some(&rina)).await.status().is_redirection(), "their session ended with the account");
+    assert_eq!(site.post("/admin/login", "username=rina&password=a-brand-new-password", None).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(site.get("/author/rina-wijaya", None).await.status(), StatusCode::NOT_FOUND);
+    let post = text(site.get("/blog/kept-after-leaving", None).await).await;
+    assert!(post.contains("Kept after leaving") && post.contains("/author/test-owner"), "their post stays, under the owner");
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("Added an author") && log.contains("Removed an author"));
+}
+
+#[tokio::test]
+async fn the_profile_guards_how_an_account_is_reached() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    let save = |form: String| {
+        let (site, rina) = (&site, &rina);
+        async move { site.post("/admin/profile", &form, Some(rina)).await.status() }
+    };
+    let same = "username=rina&email=rina%40example.com";
+    assert_eq!(save(format!("name=Rina+W&{same}&bio=Hello")).await, StatusCode::SEE_OTHER, "name and bio need no password");
+    assert_eq!(site.get("/author/rina-w", None).await.status(), StatusCode::OK, "the page follows the name");
+    assert_eq!(save(format!("name=&{same}")).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save(format!("name=Rina&{same}&bio={}", "x".repeat(601))).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save("name=Rina&username=owner&email=rina%40example.com".into()).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save("name=Rina&username=rina&email=nope".into()).await, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let moved = "name=Rina&username=rina&email=thief%40example.com";
+    assert_eq!(save(moved.into()).await, StatusCode::UNPROCESSABLE_ENTITY, "a new address needs the password");
+    assert_eq!(save(format!("{moved}&current=wrong-password-here")).await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save(format!("name=Rina&username=rini&email=rina%40example.com&current={AUTHOR_PASSWORD}")).await, StatusCode::SEE_OTHER);
+    site.sign_in("rini", AUTHOR_PASSWORD).await;
+    assert!(site.get("/admin/settings?tab=profile", None).await.status().is_redirection());
+
+    for _ in 0..5 {
+        save(format!("{moved}&current=wrong-password-here")).await;
+    }
+    assert_eq!(save(format!("{moved}&current={AUTHOR_PASSWORD}")).await, StatusCode::TOO_MANY_REQUESTS, "password guessing is limited");
+}
+
+#[tokio::test]
+async fn each_account_has_its_own_password_devices_and_two_step() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let key = site.key(&owner, "Robot", &["read"]).await;
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    let phone = site.sign_in("rina", AUTHOR_PASSWORD).await;
+
+    let devices = text(site.get("/admin/settings?tab=devices", Some(&owner)).await).await;
+    assert!(devices.contains("1 device can"), "the owner sees only their own devices");
+    assert!(text(site.get("/admin/settings?tab=devices", Some(&rina)).await).await.contains("2 devices can"));
+    site.post("/admin/sessions/revoke", "", Some(&rina)).await;
+    assert!(site.get("/admin", Some(&phone)).await.status().is_redirection());
+    assert_eq!(site.get("/admin", Some(&owner)).await.status(), StatusCode::OK, "another account's sign-out doesn't reach the owner");
+
+    let changed = site
+        .post("/admin/password", &format!("current={AUTHOR_PASSWORD}&new=rinas-new-password&confirm=rinas-new-password"), Some(&rina))
+        .await;
+    assert_eq!(changed.status(), StatusCode::SEE_OTHER);
+    let rina = cookie_of(&changed);
+    assert_eq!(site.get("/admin", Some(&owner)).await.status(), StatusCode::OK);
+    let (failed, _) = site.tool(&key, "list_posts", serde_json::json!({ "kind": "blog" })).await;
+    assert!(!failed, "an author's password change leaves the owner's keys alone");
+    site.sign_in("owner", PASSWORD).await;
+
+    site.post("/admin/2fa/start", "", Some(&rina)).await;
+    let page = text(site.get("/admin/settings?tab=security", Some(&rina)).await).await;
+    let secret = between(&page, "class=\"secret\">", "<").to_string();
+    let on = site.post("/admin/2fa/confirm", &format!("code={}", authenticator_code(&secret, unix_now())), Some(&rina)).await;
+    assert_eq!(on.status(), StatusCode::OK);
+    let codes = text(on).await;
+    let recovery = between(&codes, "<li><code>", "<").to_string();
+
+    let step = site.post("/admin/login", "username=rina&password=rinas-new-password", None).await;
+    assert_eq!(location(&step), "/admin/login/code", "the author now needs a code");
+    let step_cookie = cookie_of(&step);
+    let wrong = site.post("/admin/login/code", "totp=000000", Some(&step_cookie)).await;
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    let ok = site.post("/admin/login/code", &format!("totp={recovery}"), Some(&step_cookie)).await;
+    assert_eq!(location(&ok), "/admin");
+    assert_eq!(
+        location(&site.post("/admin/login", &format!("username=owner&password={PASSWORD}"), None).await),
+        "/admin",
+        "the owner still signs in with a password alone"
+    );
+
+    // A code step opened for one account can't be finished as another.
+    let forged = step_cookie.replacen("=2.", "=1.", 1);
+    assert_ne!(forged, step_cookie);
+    assert!(location(&site.post("/admin/login/code", "totp=000000", Some(&forged)).await).starts_with("/admin/login?e=expired"));
+
+    let off = site.post("/admin/2fa/off", "current=wrong-password-here", Some(&rina)).await;
+    assert_eq!(off.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(site.post("/admin/2fa/off", "current=rinas-new-password", Some(&rina)).await.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_forgotten_password_is_reset_by_link() {
+    let mail = || beranda::config::Mail { smtp_url: "smtp://127.0.0.1:1".into(), from: "site@example.com".into(), to: String::new() };
+    let site = Site::with(|cfg| cfg.mail = Some(mail())).await;
+    let owner = site.owner().await;
+    let key = site.key(&owner, "Robot", &["read"]).await;
+    site.post("/admin/profile", &format!("name=Test+Owner&username=owner&email=owner%40example.com&current={PASSWORD}"), Some(&owner))
+        .await;
+
+    let form = text(site.get("/admin/forgot", None).await).await;
+    assert!(form.contains("action=\"/admin/forgot\""));
+    assert!(text(site.get("/admin/login", None).await).await.contains("href=\"/admin/forgot\""));
+    let known = text(site.post("/admin/forgot", "username=owner%40example.com", None).await).await;
+    let unknown = text(site.post("/admin/forgot", "username=nobody", None).await).await;
+    assert!(known.contains("a link is on its way"));
+    assert_eq!(known, unknown, "the answer never says whether the account exists");
+
+    assert_eq!(site.get("/admin/reset?token=made-up", None).await.status(), StatusCode::GONE);
+    assert_eq!(site.get("/admin/reset", None).await.status(), StatusCode::GONE);
+    let link = beranda::reset_link(&config(&site.dir), "owner").unwrap();
+    let token = link.rsplit("token=").next().unwrap().to_string();
+    assert!(beranda::reset_link(&config(&site.dir), "nobody").is_err());
+
+    let page = site.get(&format!("/admin/reset?token={token}"), None).await;
+    assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+    // "no-referrer" would make browsers post the form with `Origin: null`, which the origin check refuses.
+    assert_eq!(page.headers()[header::REFERRER_POLICY], "same-origin");
+    assert!(text(page).await.contains("Choose a new password"));
+    let set = |new: &'static str, confirm: &'static str| {
+        let (site, token) = (&site, &token);
+        async move { site.post("/admin/reset", &format!("token={token}&new={new}&confirm={confirm}"), None).await }
+    };
+    assert_eq!(set("short", "short").await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(set("long-enough-password", "different-password").await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(location(&set("long-enough-password", "long-enough-password").await), "/admin/login?e=reset");
+    assert_eq!(set("long-enough-password", "long-enough-password").await.status(), StatusCode::GONE, "a link works once");
+
+    assert!(site.get("/admin", Some(&owner)).await.status().is_redirection(), "every device is signed out");
+    assert_eq!(site.post("/admin/login", &format!("username=owner&password={PASSWORD}"), None).await.status(), StatusCode::UNAUTHORIZED);
+    let owner = site.sign_in("owner", "long-enough-password").await;
+    let res = site.mcp_with(Some(&key), serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), &[]).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "the owner's reset ends every API key");
+    assert!(text(site.get("/admin/login?e=reset", None).await).await.contains("Password changed. Sign in with the new one."));
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("Set a new password from an e-mailed link") && log.contains("Asked for a password reset link"));
+
+    assert_eq!(site.post("/admin/forgot", "username=owner", None).await.status(), StatusCode::OK);
+    assert_eq!(site.post("/admin/forgot", "username=owner", None).await.status(), StatusCode::TOO_MANY_REQUESTS, "three asks per address");
+}
+
+#[tokio::test]
+async fn a_reset_keeps_two_step_sign_in() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.post("/admin/2fa/start", "", Some(&owner)).await;
+    let page = text(site.get("/admin/settings?tab=security", Some(&owner)).await).await;
+    let secret = between(&page, "class=\"secret\">", "<").to_string();
+    site.post("/admin/2fa/confirm", &format!("code={}", authenticator_code(&secret, unix_now())), Some(&owner)).await;
+
+    let token = beranda::reset_link(&config(&site.dir), "owner").unwrap().rsplit("token=").next().unwrap().to_string();
+    site.post("/admin/reset", &format!("token={token}&new=long-enough-password&confirm=long-enough-password"), None).await;
+    let step = site.post("/admin/login", "username=owner&password=long-enough-password", None).await;
+    assert_eq!(location(&step), "/admin/login/code", "a stolen inbox alone doesn't open the account");
+}
+
+#[tokio::test]
+async fn without_a_mail_server_the_forgot_page_says_what_to_do() {
+    let site = Site::new().await;
+    site.owner().await;
+    let page = text(site.get("/admin/forgot", None).await).await;
+    assert!(page.contains("beranda reset-password") && !page.contains("action=\"/admin/forgot\""));
+    assert_eq!(site.post("/admin/forgot", "username=owner", None).await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn the_mail_server_is_set_on_the_settings_page() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let save = |form: &'static str| {
+        let (site, owner) = (&site, &owner);
+        async move { site.post("/admin/settings", &format!("section=mail&{form}"), Some(owner)).await.status() }
+    };
+    let good = "smtp_host=SMTP.Example.com&smtp_port=587&smtp_security=starttls&smtp_user=mailer&smtp_pass=s3cret-smtp&smtp_from=site%40example.com";
+    assert_eq!(save("smtp_host=not+a+host&smtp_port=465&smtp_from=site%40example.com").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save("smtp_host=smtp.example.com&smtp_port=0&smtp_from=site%40example.com").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save("smtp_host=smtp.example.com&smtp_port=465&smtp_from=nobody").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(save(good).await, StatusCode::SEE_OTHER);
+
+    let page = text(site.get("/admin/settings?tab=mail", Some(&owner)).await).await;
+    assert!(page.contains("value=\"smtp.example.com\"") && page.contains("value=\"587\"") && page.contains("One is saved"));
+    assert!(!page.contains("s3cret-smtp"), "the saved password is never sent back to the browser");
+    assert!(page.contains("Add your e-mail address under"), "alerts still need an address");
+    assert!(text(site.get("/admin/forgot", None).await).await.contains("action=\"/admin/forgot\""), "reset by e-mail is now offered");
+
+    assert_eq!(
+        save("smtp_host=smtp.example.com&smtp_port=587&smtp_security=starttls&smtp_user=mailer&smtp_from=site%40example.com").await,
+        StatusCode::SEE_OTHER
+    );
+    assert!(
+        text(site.get("/admin/settings?tab=mail", Some(&owner)).await).await.contains("One is saved"),
+        "an empty box keeps the password"
+    );
+
+    site.post("/admin/settings", "section=links&email=owner%40example.com", Some(&owner)).await;
+    let page = text(site.get("/admin/settings?tab=mail", Some(&owner)).await).await;
+    assert!(page.contains("Sends one message to owner@example.com"));
+    site.post("/admin/settings", "name=Everything+At+Once", Some(&owner)).await;
+    assert!(
+        text(site.get("/admin/settings?tab=mail", Some(&owner)).await).await.contains("smtp.example.com"),
+        "a save of everything leaves the mail server alone"
+    );
+
+    assert_eq!(save("smtp_host=").await, StatusCode::SEE_OTHER);
+    let page = text(site.get("/admin/settings?tab=mail", Some(&owner)).await).await;
+    assert!(page.contains("Not saved yet.") && page.contains("Save a mail server first."));
+}
+
+#[tokio::test]
+async fn a_test_e_mail_reports_what_the_server_said() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.post("/admin/settings", "section=links&email=owner%40example.com", Some(&owner)).await;
+    let closed = "section=mail&smtp_host=localhost.invalid&smtp_port=465&smtp_pass=s3cret-smtp&smtp_user=u&smtp_from=site%40example.com";
+    site.post("/admin/settings", closed, Some(&owner)).await;
+    let res = site.post("/admin/mail/test", "", Some(&owner)).await;
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    let page = text(res).await;
+    assert!(
+        page.contains("The test e-mail didn&#39;t go out")
+            || page.contains("The test e-mail didn't go out")
+            || page.contains("didn&#x27;t go out")
+    );
+    assert!(!page.contains("s3cret-smtp"));
+}
+
+#[tokio::test]
+async fn a_mail_server_from_the_environment_locks_the_form() {
+    let mail =
+        || beranda::config::Mail { smtp_url: "smtp://127.0.0.1:1".into(), from: "site@example.com".into(), to: "ops@example.com".into() };
+    let site = Site::with(|cfg| cfg.mail = Some(mail())).await;
+    let owner = site.owner().await;
+    let page = text(site.get("/admin/settings?tab=mail", Some(&owner)).await).await;
+    assert!(page.contains("BERANDA_SMTP_URL") && !page.contains("name=\"smtp_host\"") && page.contains("ops@example.com"));
+    let res =
+        site.post("/admin/settings", "section=mail&smtp_host=smtp.example.com&smtp_port=465&smtp_from=a%40example.com", Some(&owner)).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(site.post("/admin/mail/test", "", Some(&owner)).await.status(), StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn analytics_load_only_on_public_pages_and_only_when_set() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let csp = |res: &Response<Body>| res.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+    let home = site.get("/", None).await;
+    assert!(!csp(&home).contains("google"));
+    assert!(!text(home).await.contains("analytics.js"));
+
+    let bad = site.post("/admin/settings", "section=site&utc_offset=%2B07%3A00&ga_id=UA-12345", Some(&owner)).await;
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let inject = site.post("/admin/settings", "section=site&utc_offset=%2B07%3A00&ga_id=G-AB%22%3E%3Cscript%3E", Some(&owner)).await;
+    assert_eq!(inject.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let good = site.post("/admin/settings", "section=site&utc_offset=%2B07%3A00&ga_id=g-ab12cd34ef", Some(&owner)).await;
+    assert_eq!(good.status(), StatusCode::SEE_OTHER);
+
+    let home = site.get("/", None).await;
+    let policy = csp(&home);
+    assert!(
+        policy.contains("script-src 'self' https://www.googletagmanager.com")
+            && policy.contains("connect-src 'self' https://*.google-analytics.com")
+    );
+    assert!(!policy.contains("unsafe-inline"));
+    let html = text(home).await;
+    let asset = between(&html, "<script src=\"", "/analytics.js\" data-id=\"G-AB12CD34EF\" defer>").rsplit('"').next().unwrap().to_string();
+    let script = text(site.get(&format!("{asset}/analytics.js"), None).await).await;
+    assert!(script.contains("doNotTrack") && script.contains("globalPrivacyControl"));
+
+    let admin = site.get("/admin", Some(&owner)).await;
+    assert!(!csp(&admin).contains("google"), "the admin never talks to Google");
+    assert!(!text(admin).await.contains("analytics.js"));
+    let missing = site.get("/admin/nothing-here", Some(&owner)).await;
+    assert!(!csp(&missing).contains("google") && !text(missing).await.contains("analytics.js"));
+
+    site.post("/admin/settings", "section=site&utc_offset=%2B07%3A00&ga_id=", Some(&owner)).await;
+    assert!(!text(site.get("/", None).await).await.contains("analytics.js"));
+}
+
+#[tokio::test]
+async fn the_footer_line_can_be_rewritten() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let home = text(site.get("/", None).await).await;
+    assert!(home.contains("Test Owner. Built with <a href=\"https://github.com/budhilaw/beranda\">Beranda</a>."));
+
+    let custom = encode("{year} {name} <b>bold</b> [Source](https://example.com/x?a=1&b=2) [bad](javascript:alert(1)) [in](/about) [open");
+    let saved = site.post("/admin/settings", &format!("section=site&utc_offset=%2B07%3A00&footer={custom}"), Some(&owner)).await;
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
+    let home = text(site.get("/", None).await).await;
+    let foot = between(&home, "<p class=\"foot-note\">", "</p>");
+    assert!(foot.contains("Test Owner &lt;b&gt;bold&lt;/b&gt;"), "{foot}");
+    assert!(foot.contains("<a href=\"https://example.com/x?a=1&amp;b=2\">Source</a>"));
+    assert!(foot.contains("[bad](javascript:alert(1))") && !foot.contains("href=\"javascript"));
+    assert!(foot.contains("<a href=\"/about\">in</a>") && foot.ends_with("[open"));
+    assert!(!foot.contains("{year}") && !foot.contains("Beranda"));
+
+    let long = site.post("/admin/settings", &format!("section=site&utc_offset=%2B07%3A00&footer={}", "x".repeat(301)), Some(&owner)).await;
+    assert_eq!(long.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_future_date_schedules_a_post() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let form = "kind=blog&title=Tomorrow&body_md=Later&published_at=2099-01-01T09%3A00&action=publish";
+    let res = site.post("/admin/posts/new", form, Some(&owner)).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(site.get("/blog/tomorrow", None).await.status(), StatusCode::NOT_FOUND);
+    assert!(!text(site.get("/sitemap.xml", None).await).await.contains("tomorrow"));
+    assert!(!text(site.get("/llms.txt", None).await).await.contains("Tomorrow"));
+    assert_eq!(site.get("/blog/tomorrow.md", None).await.status(), StatusCode::NOT_FOUND);
+
+    let home = text(site.get("/admin", Some(&owner)).await).await;
+    assert!(home.contains("Scheduled") && home.contains("goes live"));
+    let editor = text(site.get("/admin/posts/1", Some(&owner)).await).await;
+    assert!(editor.contains("It goes live on its own at that time"));
+    assert!(text(site.get("/admin/posts?kind=blog", Some(&owner)).await).await.contains("status-scheduled"));
+
+    let now = "kind=blog&title=Tomorrow&body_md=Later&published_at=2020-01-01T09%3A00&action=save";
+    site.post("/admin/posts/1", now, Some(&owner)).await;
+    assert_eq!(site.get("/blog/tomorrow", None).await.status(), StatusCode::OK, "moving the date back publishes it");
+}
+
+#[tokio::test]
+async fn pages_describe_themselves_to_search_and_answer_engines() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.post("/admin/settings", "name=Test+Owner&description=Notes+on+small+software.&intro=I+write+things.&links=GitHub+%7C+https%3A%2F%2Fgithub.com%2Fexample&about=Hello&utc_offset=%2B07%3A00", Some(&owner)).await;
+    site.write(&owner, "Why </script> breaks", "publish").await;
+
+    let home = text(site.get("/", None).await).await;
+    let data: serde_json::Value = serde_json::from_str(between(&home, "<script type=\"application/ld+json\">", "</script>")).unwrap();
+    assert_eq!(data["@type"], "WebSite");
+    assert_eq!(data["potentialAction"]["target"]["urlTemplate"], format!("{ORIGIN}/search?q={{search_term_string}}"));
+    assert_eq!(data["publisher"]["sameAs"][0], "https://github.com/example");
+    assert!(home.contains("name=\"robots\" content=\"max-image-preview:large"));
+
+    let post = text(site.get("/blog/why-script-breaks", None).await).await;
+    assert_eq!(post.matches("</script>").count(), post.matches("<script").count(), "a title can't close the data block");
+    let blocks: Vec<serde_json::Value> = post
+        .split("<script type=\"application/ld+json\">")
+        .skip(1)
+        .map(|part| serde_json::from_str(part.split("</script>").next().unwrap()).unwrap())
+        .collect();
+    let article = blocks.iter().find(|b| b["@type"] == "BlogPosting").expect("an article block");
+    assert_eq!(article["headline"], "Why </script> breaks");
+    assert_eq!(article["author"]["name"], "Test Owner");
+    assert_eq!(article["author"]["url"], format!("{ORIGIN}/author/test-owner"));
+    assert_eq!(article["keywords"], "rust");
+    assert!(article["datePublished"].as_str().unwrap().ends_with('Z') && article["wordCount"] == 3);
+    let trail = blocks.iter().find(|b| b["@type"] == "BreadcrumbList").expect("a breadcrumb block");
+    assert_eq!(trail["itemListElement"].as_array().unwrap().len(), 3);
+    for tag in [
+        "og:type\" content=\"article\"",
+        "article:published_time",
+        "article:modified_time",
+        "article:tag\" content=\"rust\"",
+        "name=\"author\" content=\"Test Owner\"",
+    ] {
+        assert!(post.contains(tag), "missing {tag}");
+    }
+    assert!(post.contains("type=\"text/markdown\" href=\"/blog/why-script-breaks.md\""));
+
+    let md = site.get("/blog/why-script-breaks.md", None).await;
+    assert_eq!(md.headers()[header::CONTENT_TYPE], "text/markdown; charset=utf-8");
+    assert_eq!(md.headers()["x-robots-tag"], "noindex");
+    assert_eq!(md.headers()[header::LINK], format!("<{ORIGIN}/blog/why-script-breaks>; rel=\"canonical\""));
+    let md = text(md).await;
+    assert!(md.starts_with("# Why </script> breaks\n\n> A short summary\n\nBy Test Owner"));
+    assert!(md.contains("Body text here"));
+    assert_eq!(site.get("/blog/nothing.md", None).await.status(), StatusCode::NOT_FOUND);
+
+    let llms = text(site.get("/llms.txt", None).await).await;
+    assert!(llms.starts_with("# Test Owner\n\n> Notes on small software.\n\n## Blog\n\n"));
+    assert!(llms.contains(&format!("- [Why </script> breaks]({ORIGIN}/blog/why-script-breaks.md): A short summary")));
+    assert!(llms.contains(&format!("- [About]({ORIGIN}/about)")) && !llms.contains("## Work"));
+    let full = text(site.get("/llms-full.txt", None).await).await;
+    assert!(full.contains("# Why </script> breaks") && full.contains("Body text here"));
+
+    let robots = text(site.get("/robots.txt", None).await).await;
+    assert!(robots.contains("Disallow: /admin") && robots.contains("Disallow: /search") && robots.contains("Sitemap: "));
+    let map = text(site.get("/sitemap.xml", None).await).await;
+    assert!(map.contains("/tag/rust</loc>") && map.contains("/author/test-owner</loc>") && map.contains("<lastmod>"));
+    let feed = text(site.get("/feed.xml", None).await).await;
+    assert!(feed.contains("<dc:creator>Test Owner</dc:creator>") && feed.contains("rel=\"self\""));
+
+    assert!(text(site.get("/search?q=script", None).await).await.contains("content=\"noindex, follow\""));
+    assert!(text(site.get("/nothing-here", None).await).await.contains("content=\"noindex, follow\""));
+    let about = text(site.get("/about", None).await).await;
+    assert!(about.contains("\"@type\":\"AboutPage\""));
+    assert!(text(site.get("/tag/rust", None).await).await.contains("BreadcrumbList"));
+}
+
+#[tokio::test]
+async fn a_long_blog_names_its_neighbouring_pages() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    for n in 0..13 {
+        site.publish(&owner, &format!("Post+{n}")).await;
+    }
+    let first = text(site.get("/blog", None).await).await;
+    assert!(first.contains(&format!("rel=\"next\" href=\"{ORIGIN}/blog?page=2\"")) && !first.contains("rel=\"prev\""));
+    let second = text(site.get("/blog?page=2", None).await).await;
+    assert!(
+        second.contains(&format!("rel=\"prev\" href=\"{ORIGIN}/blog\""))
+            && second.contains(&format!("rel=\"canonical\" href=\"{ORIGIN}/blog?page=2\""))
+    );
+}
+
+#[tokio::test]
+async fn a_backup_from_the_settings_page_runs_in_the_background() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let none = site.post("/admin/backup/run", "", Some(&owner)).await;
+    assert_eq!(none.status(), StatusCode::BAD_REQUEST, "nowhere to send one without a bucket");
+    let status = site.get("/admin/backup/status", Some(&owner)).await;
+    assert_eq!(status.headers()[header::CACHE_CONTROL], "no-store");
+    let state: serde_json::Value = serde_json::from_str(&text(status).await).unwrap();
+    assert_eq!(state["busy"], false);
+    assert!(site.get("/admin/backup/status", None).await.status().is_redirection());
+}
+
+#[tokio::test]
+async fn a_single_owner_database_is_carried_over() {
+    use r2d2_sqlite::rusqlite::Connection;
+    let dir = std::env::temp_dir().join(format!("beranda-test-{}-upgrade", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = [
+        include_str!("../migrations/001_init.sql"),
+        include_str!("../migrations/002_more.sql"),
+        include_str!("../migrations/003_activity.sql"),
+        include_str!("../migrations/004_wib.sql"),
+        include_str!("../migrations/005_storage.sql"),
+        include_str!("../migrations/006_api_keys.sql"),
+    ];
+    {
+        let conn = Connection::open(dir.join("beranda.db")).unwrap();
+        for sql in old {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO admin (id, username, password_hash) VALUES (1, 'budi', 'not-a-real-hash');
+             INSERT OR REPLACE INTO settings (key, value) VALUES ('name', 'Budi Santoso'), ('email', 'budi@example.com');
+             INSERT INTO posts (kind, slug, title, body_md, status, published_at, created_at, updated_at)
+             VALUES ('blog', 'from-before', 'From before', 'Old words', 'published', 1600000000, 1600000000, 1600000000);
+             PRAGMA user_version = 6;",
+        )
+        .unwrap();
+    }
+
+    let link = beranda::reset_link(&config(&dir), "budi@example.com").unwrap();
+    let (router, token) = beranda::build(config(&dir)).await.unwrap();
+    assert!(token.is_none(), "the owner already exists, so there is no setup link");
+    let site = Site { router, token: String::new(), dir };
+
+    assert_eq!(site.get("/author/budi-santoso", None).await.status(), StatusCode::OK, "the owner gets an author page");
+    let post = text(site.get("/blog/from-before", None).await).await;
+    assert!(post.contains("Old words") && post.contains("\"name\":\"Budi Santoso\""));
+    let token = link.rsplit("token=").next().unwrap();
+    let set = site.post("/admin/reset", &format!("token={token}&new=long-enough-password&confirm=long-enough-password"), None).await;
+    assert_eq!(location(&set), "/admin/login?e=reset");
+    let cookie = site.sign_in("budi", "long-enough-password").await;
+    let profile = text(site.get("/admin/settings?tab=profile", Some(&cookie)).await).await;
+    assert!(profile.contains("value=\"budi@example.com\"") && profile.contains("tab=authors"));
+}
+
+type Store = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+/// A stand-in for object storage and for a chat webhook: it keeps what it is sent, by path.
+struct Cloud {
+    url: String,
+    store: Store,
+}
+
+impl Cloud {
+    async fn start() -> Self {
+        let store = Store::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let kept = store.clone();
+        let app = Router::new().fallback(move |req: Request<Body>| {
+            let store = kept.clone();
+            async move { Cloud::answer(store, req).await }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Cloud { url, store }
+    }
+
+    async fn answer(store: Store, req: Request<Body>) -> Response<Body> {
+        let (parts, body) = req.into_parts();
+        let sent = body.collect().await.unwrap().to_bytes().to_vec();
+        let path = parts.uri.path().trim_start_matches('/').to_string();
+        let reply = |status: StatusCode, body: String| Response::builder().status(status).body(Body::from(body)).unwrap();
+        if path.starts_with("broken") {
+            let said = "<Error><Code>InternalError</Code><Message>The bucket is closed</Message></Error>";
+            return reply(StatusCode::INTERNAL_SERVER_ERROR, said.into());
+        }
+        let mut store = store.lock().unwrap();
+        match parts.method.as_str() {
+            "PUT" => {
+                let data = match parts.headers.get("x-amz-copy-source") {
+                    Some(from) => match store.get(from.to_str().unwrap().trim_start_matches('/')) {
+                        Some(found) => found.clone(),
+                        None => return reply(StatusCode::NOT_FOUND, "<Code>NoSuchKey</Code>".into()),
+                    },
+                    None => sent,
+                };
+                store.insert(path, data);
+                reply(StatusCode::OK, String::new())
+            }
+            "POST" => {
+                store.insert(path, sent);
+                reply(StatusCode::OK, String::new())
+            }
+            "DELETE" => {
+                store.remove(&path);
+                reply(StatusCode::NO_CONTENT, String::new())
+            }
+            _ if !path.contains('/') => {
+                // Two keys a page, so the client has to follow the continuation token.
+                let query = parts.uri.query().unwrap_or("").replace("%2F", "/");
+                let value = |name: &str| query.split('&').find_map(|pair| pair.strip_prefix(name)).unwrap_or("").to_string();
+                let (prefix, after) = (format!("{path}/{}", value("prefix=")), value("continuation-token="));
+                let keys: Vec<(&str, usize)> = store
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&prefix))
+                    .map(|(key, data)| (&key[path.len() + 1..], data.len()))
+                    .filter(|(key, _)| *key > after.as_str())
+                    .collect();
+                let mut xml = String::from("<ListBucketResult>");
+                for (key, size) in keys.iter().take(2) {
+                    xml.push_str(&format!("<Contents><Key>{key}</Key><Size>{size}</Size></Contents>"));
+                }
+                if keys.len() > 2 {
+                    xml.push_str(&format!("<NextContinuationToken>{}</NextContinuationToken>", keys[1].0));
+                }
+                reply(StatusCode::OK, xml + "</ListBucketResult>")
+            }
+            _ => match store.get(&path) {
+                Some(found) => Response::builder().body(Body::from(found.clone())).unwrap(),
+                None => reply(StatusCode::NOT_FOUND, "<Error><Code>NoSuchKey</Code><Message>Nothing there</Message></Error>".into()),
+            },
+        }
+    }
+
+    fn keys(&self, prefix: &str) -> Vec<String> {
+        self.store.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+    }
+
+    fn storage(&self, backups: &str) -> beranda::config::Storage {
+        beranda::config::Storage {
+            endpoint: self.url.clone(),
+            region: "auto".into(),
+            access_key: "test-access".into(),
+            secret_key: "test-secret".into(),
+            media: Some(("photos".into(), "http://cdn.test".into())),
+            backup_bucket: Some(backups.into()),
+        }
+    }
+}
+
+impl Site {
+    /// Starts a backup from the settings page and waits for the background job to end.
+    async fn back_up(&self, owner: &str) {
+        let started = self.post("/admin/backup/run", "", Some(owner)).await;
+        assert_eq!(location(&started), "/admin/settings?tab=backup&n=backup_started");
+        for _ in 0..200 {
+            let state: serde_json::Value = serde_json::from_str(&text(self.get("/admin/backup/status", Some(owner)).await).await).unwrap();
+            if state["busy"] == false {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the backup never finished");
+    }
+}
+
+#[tokio::test]
+async fn photos_and_backups_go_to_object_storage() {
+    let cloud = Cloud::start().await;
+    let storage = cloud.storage("vault");
+    let site = Site::with(|cfg| cfg.storage = Some(storage)).await;
+    let owner = site.owner().await;
+
+    assert_eq!(site.upload("wide.jpg", &jpeg(1600, 1200), &owner).await.status(), StatusCode::SEE_OTHER);
+    let photos = cloud.keys("photos/");
+    assert!(photos.len() >= 2, "the photo and its smaller copies are in the bucket: {photos:?}");
+    assert_eq!(std::fs::read_dir(site.dir.join("media")).unwrap().count(), 0, "nothing stays on the disk");
+    let name = photos[0].trim_start_matches("photos/");
+    let hop = site.get(&format!("/media/{name}"), None).await;
+    assert_eq!(hop.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(location(&hop), format!("http://cdn.test/{name}"));
+    assert_eq!(site.get("/media/..%2Fberanda.db", None).await.status(), StatusCode::NOT_FOUND);
+
+    site.post("/admin/settings", "section=icons&icon_id=1", Some(&owner)).await;
+    assert_eq!(cloud.keys("photos/icon-").len(), 1, "the tab icon is made from the stored photo");
+    site.post("/admin/settings", "section=icons&icon_id=", Some(&owner)).await;
+    assert!(cloud.keys("photos/icon-").is_empty());
+
+    for day in ["20200101", "20200102", "20200103", "20200104"] {
+        cloud.store.lock().unwrap().insert(format!("vault/db/beranda-{day}-030000.db"), vec![0; 2048]);
+    }
+    site.back_up(&owner).await;
+    let kept = cloud.keys("vault/db/");
+    assert_eq!(kept.len(), 3, "the newest three stay: {kept:?}");
+    assert!(!kept.iter().any(|k| k.contains("20200101") || k.contains("20200102")));
+    let fresh = cloud.store.lock().unwrap().get(kept.last().unwrap()).unwrap().clone();
+    assert!(fresh.starts_with(b"SQLite format 3"));
+    let page = text(site.get("/admin/settings?tab=backup", Some(&owner)).await).await;
+    assert!(page.contains("3 backups") && page.contains("2 old backups removed"), "the page lists what the bucket holds");
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("2 old backups removed"));
+
+    assert_eq!(site.post("/admin/media/1/delete", "", Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    assert!(cloud.keys("photos/").is_empty(), "a deleted photo leaves the public bucket");
+    assert_eq!(cloud.keys("vault/deleted/").len(), photos.len(), "and waits in the private one");
+}
+
+#[tokio::test]
+async fn a_failed_backup_is_reported_not_hidden() {
+    let cloud = Cloud::start().await;
+    let storage = cloud.storage("broken");
+    let site = Site::with(|cfg| cfg.storage = Some(storage)).await;
+    let owner = site.owner().await;
+    site.back_up(&owner).await;
+    let page = text(site.get("/admin/settings?tab=backup", Some(&owner)).await).await;
+    assert!(page.contains("500 InternalError The bucket is closed"), "the owner sees what storage said");
+    assert!(!page.contains("test-secret"));
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("The bucket is closed"));
+    site.back_up(&owner).await;
+}
+
+#[tokio::test]
+async fn an_upload_that_storage_refuses_adds_nothing() {
+    let cloud = Cloud::start().await;
+    let mut storage = cloud.storage("vault");
+    storage.media = Some(("broken".into(), "http://cdn.test".into()));
+    let site = Site::with(|cfg| cfg.storage = Some(storage)).await;
+    let owner = site.owner().await;
+    let res = site.upload("wide.jpg", &jpeg(800, 600), &owner).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(text(res).await.contains("Storage said: 500 InternalError The bucket is closed"));
+    assert!(!text(site.get("/admin/media", Some(&owner)).await).await.contains("wide.jpg"));
+    assert_eq!(std::fs::read_dir(site.dir.join("media")).unwrap().count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn backups_run_on_their_schedule_and_old_deleted_photos_are_cleared() {
+    let cloud = Cloud::start().await;
+    let storage = cloud.storage("vault");
+    let site = Site::with(|cfg| cfg.storage = Some(storage)).await;
+    let owner = site.owner().await;
+    site.upload("wide.jpg", &jpeg(800, 600), &owner).await;
+    site.post("/admin/media/1/delete", "", Some(&owner)).await;
+    assert!(!cloud.keys("vault/deleted/").is_empty());
+    {
+        let conn = r2d2_sqlite::rusqlite::Connection::open(site.dir.join("beranda.db")).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        assert!(conn.execute("UPDATE trash SET deleted_at = 1000", []).unwrap() > 0);
+    }
+    let saved = site.post("/admin/settings", "section=backup&backup_every=6&backup_keep=30", Some(&owner)).await;
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
+
+    // The clock is the test's own, so the minute between checks passes at once.
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        if cloud.keys("vault/db/").len() == 1 && cloud.keys("vault/deleted/").is_empty() {
+            break;
+        }
+    }
+    assert_eq!(cloud.keys("vault/db/").len(), 1, "a backup was taken without anyone asking");
+    assert!(cloud.keys("vault/deleted/").is_empty(), "photos deleted over 30 days ago are gone for good");
+    let page = text(site.get("/admin/settings?tab=backup", Some(&owner)).await).await;
+    assert!(page.contains("1 backup") && page.contains("Every 6 hours"));
+}
+
+#[tokio::test]
+async fn local_photos_can_be_moved_to_a_bucket_later() {
+    let cloud = Cloud::start().await;
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.upload("wide.jpg", &jpeg(1600, 1200), &owner).await;
+    let local = std::fs::read_dir(site.dir.join("media")).unwrap().count();
+    assert!(local >= 2);
+
+    assert!(beranda::migrate_media(&config(&site.dir)).is_err(), "it says what to set first");
+    let (dir, storage) = (site.dir.clone(), cloud.storage("vault"));
+    let moved = tokio::task::spawn_blocking(move || {
+        let mut cfg = config(&dir);
+        cfg.storage = Some(storage);
+        beranda::migrate_media(&cfg)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(moved, local);
+    assert_eq!(cloud.keys("photos/").len(), local);
+    assert_eq!(std::fs::read_dir(site.dir.join("media")).unwrap().count(), 0);
+
+    let (dir, mut storage) = (site.dir.clone(), cloud.storage("vault"));
+    storage.media = None;
+    let unset = tokio::task::spawn_blocking(move || {
+        let mut cfg = config(&dir);
+        cfg.storage = Some(storage);
+        beranda::migrate_media(&cfg)
+    });
+    assert!(unset.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn a_new_comment_pings_the_owners_webhook() {
+    let cloud = Cloud::start().await;
+    let hook = format!("{}/hook/secret-token", cloud.url);
+    let site = Site::with(|cfg| cfg.notify_url = Some(hook)).await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Open thread").await;
+    assert_eq!(beranda_test_comment(&site, "Dewi", "dewi@example.com", "First!").await, StatusCode::SEE_OTHER);
+    let mut sent = Vec::new();
+    for _ in 0..100 {
+        sent = cloud.store.lock().unwrap().get("hook/secret-token").cloned().unwrap_or_default();
+        if !sent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let note: serde_json::Value = serde_json::from_slice(&sent).expect("the webhook got a JSON note");
+    let line = note["text"].as_str().unwrap();
+    assert!(line.contains("New comment from Dewi") && line.contains("Open thread") && line.ends_with("/admin/comments"));
+    assert!(!line.contains("dewi@example.com"), "the address stays on the site");
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_key_with_every_permission_runs_the_whole_site() {
+    use serde_json::json;
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let key = site.key(&owner, "Everything", &["read", "write", "upload", "publish", "comments"]).await;
+    let fails = |name: &'static str, args: serde_json::Value, expected: &'static str| {
+        let (site, key) = (&site, &key);
+        async move {
+            let (failed, said) = site.tool(key, name, args).await;
+            assert!(failed && said.as_str().unwrap_or("").contains(expected), "{name} said {said}, wanted {expected}");
+        }
+    };
+
+    let (failed, photo) =
+        site.tool(&key, "upload_media", json!({ "filename": "hill.jpg", "data_base64": base64(&jpeg(900, 600)), "alt": " A hill " })).await;
+    assert!(!failed && photo["alt"] == "A hill", "{photo}");
+    let photo_id = photo["id"].as_i64().unwrap();
+    fails("upload_media", json!({ "filename": "x.jpg" }), "data_base64 is required").await;
+    fails("upload_media", json!({ "filename": "x.jpg", "data_base64": "***" }), "isn't valid base64").await;
+    fails("upload_media", json!({ "filename": "x.jpg", "data_base64": "" }), "between 1 byte and 8 MB").await;
+    fails("upload_media", json!({ "filename": 7, "data_base64": "QQ==" }), "filename has to be text").await;
+
+    let (failed, renamed) = site.tool(&key, "set_media_alt", json!({ "id": photo_id, "alt": "Green hill at dawn" })).await;
+    assert!(!failed && renamed["alt"] == "Green hill at dawn");
+    fails("set_media_alt", json!({ "id": 99, "alt": "x" }), "Nothing has that id").await;
+    fails("set_media_alt", json!({ "alt": "x" }), "id is required").await;
+    fails("set_media_alt", json!({ "id": -4, "alt": "x" }), "whole number above zero").await;
+    let (failed, library) = site.tool(&key, "list_media", json!({ "limit": 5 })).await;
+    assert!(!failed && library["media"][0]["alt"] == "Green hill at dawn");
+
+    let (failed, shown) =
+        site.tool(&key, "add_to_gallery", json!({ "items": [{ "media_id": photo_id, "caption": "  Dawn  " }, { "media_id": 77 }] })).await;
+    assert!(!failed && shown["in_gallery"] == 1 && shown["asked"] == 2, "{shown}");
+    assert!(text(site.get("/gallery", None).await).await.contains("Dawn"));
+    fails("add_to_gallery", json!({}), "items is required").await;
+    fails("add_to_gallery", json!({ "items": [{ "caption": "no photo" }] }), "Every item needs a media_id").await;
+    fails("add_to_gallery", json!({ "items": "all" }), "items has to be a list").await;
+
+    let project = json!({
+        "kind": "work", "title": "Harbour map", "summary": "A map of the harbour.", "body_md": "Drawn by hand.",
+        "role": "Cartographer", "client": "Port office", "year": "2025", "link": "https://example.com/map",
+        "tags": ["maps", "ink, pen"], "media_ids": [photo_id], "thumb_id": photo_id, "comments_open": false,
+    });
+    let (failed, draft) = site.tool(&key, "save_draft", project).await;
+    assert!(!failed, "{draft}");
+    let id = draft["id"].as_i64().unwrap();
+    let (_, read) = site.tool(&key, "get_post", json!({ "id": id })).await;
+    assert_eq!(
+        (read["role"].as_str(), read["client"].as_str(), read["year"].as_str()),
+        (Some("Cartographer"), Some("Port office"), Some("2025"))
+    );
+    assert!(read["thumb_id"] == photo_id && read["media"][0]["id"] == photo_id && read["comments_open"] == false, "{read}");
+    let (failed, _) = site.tool(&key, "save_draft", json!({ "id": id, "thumb_id": null, "comments_open": true })).await;
+    assert!(!failed);
+    let (_, read) = site.tool(&key, "get_post", json!({ "id": id })).await;
+    assert!(read["thumb_id"].is_null() && read["comments_open"] == true);
+
+    fails("save_draft", json!({ "id": id, "comments_open": "yes" }), "comments_open has to be true or false").await;
+    fails("save_draft", json!({ "id": id, "tags": "maps" }), "tags has to be a list").await;
+    fails("save_draft", json!({ "id": id, "tags": vec!["t"; 13] }), "tags takes at most 12 entries").await;
+    fails("save_draft", json!({ "id": id, "title": "x".repeat(201) }), "title is longer than 200 characters").await;
+    fails("save_draft", json!({ "id": id, "body_md": "<script>alert(1)</script>" }), "only Markdown is accepted").await;
+    fails("save_draft", json!({ "id": 99, "title": "Ghost" }), "Nothing has that id").await;
+    fails("publish_post", json!({}), "id is required").await;
+
+    let (failed, _) = site.tool(&key, "publish_post", json!({ "id": id, "published_at": "2099-01-01T09:00" })).await;
+    assert!(!failed);
+    assert_eq!(site.get("/work/harbour-map", None).await.status(), StatusCode::NOT_FOUND, "a future date schedules it");
+    let (failed, _) = site.tool(&key, "publish_post", json!({ "id": id, "published_at": "2020-01-01T09:00" })).await;
+    assert!(!failed);
+    let page = text(site.get("/work/harbour-map", None).await).await;
+    assert!(page.contains("Cartographer") && page.contains("Port office") && page.contains("\"@type\":\"CreativeWork\""));
+    let md = text(site.get("/work/harbour-map.md", None).await).await;
+    assert!(md.starts_with("# Harbour map") && md.contains("Drawn by hand."));
+    let index = text(site.get("/work", None).await).await;
+    assert!(index.contains("Harbour map") && index.contains("BreadcrumbList"));
+    assert!(text(site.get("/llms.txt", None).await).await.contains("## Work"));
+    let (failed, _) = site.tool(&key, "unpublish_post", json!({ "id": id })).await;
+    assert!(!failed);
+    assert_eq!(site.get("/work/harbour-map", None).await.status(), StatusCode::NOT_FOUND);
+
+    site.publish(&owner, "Open thread").await;
+    for (name, body) in [("Dewi", "Lovely post"), ("Spam", "Buy now"), ("Agus", "Hello there")] {
+        assert_eq!(beranda_test_comment(&site, name, "reader@example.com", body).await, StatusCode::SEE_OTHER);
+    }
+    let (_, waiting) = site.tool(&key, "list_comments", json!({})).await;
+    let waiting = waiting["comments"].as_array().unwrap().clone();
+    assert_eq!(waiting.len(), 3);
+    assert_eq!(waiting[0]["email"], "reader@example.com");
+    let id_of = |name: &str| waiting.iter().find(|c| c["author"] == name).unwrap()["id"].as_i64().unwrap();
+    for (name, action, outcome) in [("Dewi", "approve", "approved"), ("Spam", "reject", "rejected"), ("Agus", "delete", "deleted")] {
+        let (failed, done) = site.tool(&key, "moderate_comment", json!({ "id": id_of(name), "action": action })).await;
+        assert!(!failed && done["outcome"] == outcome, "{done}");
+    }
+    let (_, approved) = site.tool(&key, "list_comments", json!({ "status": "approved" })).await;
+    let (_, rejected) = site.tool(&key, "list_comments", json!({ "status": "rejected" })).await;
+    assert!(approved["comments"][0]["author"] == "Dewi" && rejected["comments"][0]["author"] == "Spam");
+    let thread = text(site.get("/blog/open-thread", None).await).await;
+    assert!(thread.contains("Lovely post") && !thread.contains("Buy now") && !thread.contains("Hello there"));
+    fails("moderate_comment", json!({ "id": id_of("Dewi"), "action": "praise" }), "approve, reject or delete").await;
+    fails("moderate_comment", json!({ "id": 999, "action": "approve" }), "Nothing has that id").await;
+
+    let unknown = site.mcp(&key, "tools/call", json!({ "name": "drop_everything" })).await;
+    assert!(unknown["error"]["message"].as_str().unwrap().contains("no tool with that name"));
+    let shaped = site.mcp(&key, "tools/call", json!({ "name": "list_posts", "arguments": "all" })).await;
+    assert!(shaped["error"]["message"].as_str().unwrap().contains("arguments has to be an object"));
+    let bare = site.mcp(&key, "tools/call", json!({ "name": "list_media", "arguments": null })).await;
+    assert!(bare["result"]["isError"] == false);
+
+    let send = |body: serde_json::Value| {
+        let (site, key) = (&site, &key);
+        async move { site.mcp_with(Some(key), body, &[]).await.status() }
+    };
+    assert_eq!(send(json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }])).await, StatusCode::BAD_REQUEST);
+    assert_eq!(send(json!({ "jsonrpc": "2.0", "id": 1 })).await, StatusCode::BAD_REQUEST);
+    assert_eq!(send(json!({ "jsonrpc": "1.0", "id": 1, "method": "ping" })).await, StatusCode::BAD_REQUEST);
+    assert_eq!(send(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": [] })).await, StatusCode::BAD_REQUEST);
+    assert_eq!(send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await, StatusCode::ACCEPTED);
+    let raw = Request::post("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .body(Body::from("{not json"))
+        .unwrap();
+    assert_eq!(site.send(raw).await.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_comment_with_a_mistake_is_sent_back_and_floods_are_stopped() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Open thread").await;
+    let page = text(site.get("/blog/open-thread", None).await).await;
+    let (ts, sig) = (hidden_field(&page, "ts"), hidden_field(&page, "sig"));
+    let fast = site.post("/blog/open-thread", &format!("name=Bot&body=Too+quick&ts={ts}&sig={sig}"), None).await;
+    assert_eq!(fast.status(), StatusCode::SEE_OTHER, "a script is told it worked");
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+
+    let long_name = "n".repeat(61);
+    let long_body = "b".repeat(4001);
+    let cases = [
+        ("name=&body=Hello+there".to_string(), "Add a name"),
+        (format!("name={long_name}&body=Hello+there"), "under 60 characters"),
+        ("name=Dewi&email=not-an-address&body=Hello+there".to_string(), "doesn&#39;t look right"),
+        ("name=Dewi&body=x".to_string(), "Write a comment before sending"),
+        (format!("name=Dewi&body={long_body}"), "over 4,000 characters"),
+    ];
+    for (form, expected) in cases {
+        let res = site.post("/blog/open-thread", &format!("{form}&ts={ts}&sig={sig}"), None).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{expected}");
+        let page = text(res).await.replace("&#x27;", "&#39;");
+        assert!(page.contains(expected), "missing: {expected}");
+    }
+    assert!(!text(site.get("/admin/comments", Some(&owner)).await).await.contains("Hello there"), "none of it reached the queue");
+    let good = format!("name=Dewi&body=Hello+there&ts={ts}&sig={sig}");
+    for _ in 0..5 {
+        assert_eq!(site.post("/blog/open-thread", &good, None).await.status(), StatusCode::SEE_OTHER);
+    }
+    assert_eq!(site.post("/blog/open-thread", &good, None).await.status(), StatusCode::TOO_MANY_REQUESTS, "five comments per ten minutes");
+    assert_eq!(text(site.get("/admin/comments", Some(&owner)).await).await.matches("Hello there").count(), 5);
+}
+
+#[tokio::test]
+async fn with_turnstile_on_the_forms_need_its_check() {
+    let keys = beranda::config::Turnstile { site_key: "0xTESTSITEKEY".into(), secret: "test-secret-value".into() };
+    let site = Site::with(|cfg| cfg.turnstile = Some(keys)).await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Open thread").await;
+
+    let login = site.get("/admin/login", None).await;
+    let policy = login.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+    assert!(policy.contains("script-src 'self' https://challenges.cloudflare.com"));
+    let html = text(login).await;
+    assert!(html.contains("data-sitekey=\"0xTESTSITEKEY\"") && !html.contains("test-secret-value"));
+
+    let res = site.post("/admin/login", &format!("username=owner&password={PASSWORD}"), None).await;
+    assert_ne!(res.status(), StatusCode::SEE_OTHER, "the right password alone isn't enough");
+    assert!(text(res).await.contains("The check under the password"));
+    let huge = "x".repeat(2049);
+    let res = site.post("/admin/login", &format!("username=owner&password={PASSWORD}&check={huge}"), None).await;
+    assert_ne!(res.status(), StatusCode::SEE_OTHER);
+
+    assert!(text(site.get("/blog/open-thread", None).await).await.contains("cf-turnstile"));
+    assert_eq!(beranda_test_comment(&site, "Dewi", "", "Hello there").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(site.get("/admin/settings?tab=security", Some(&owner)).await).await.contains("Turnstile"));
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_the_visitors_own_address_is_used() {
+    let site = Site::with(|cfg| cfg.trust_proxy = true).await;
+    let owner = site.owner().await;
+    let attempt = |name: &'static str, value: &'static str| {
+        let site = &site;
+        async move {
+            let req = Request::post("/admin/login")
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(name, value)
+                .body(Body::from("username=owner&password=wrong-password-here"))
+                .unwrap();
+            site.send(req).await.status()
+        }
+    };
+    assert_eq!(attempt("x-forwarded-for", "203.0.113.9, 198.51.100.7").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(attempt("cf-connecting-ip", "192.0.2.44").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(attempt("x-forwarded-for", "not an address").await, StatusCode::UNAUTHORIZED);
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("198.51.100.7") && log.contains("192.0.2.44"));
+    assert!(!log.contains("203.0.113.9"), "the part of the header a visitor can write is ignored");
+}
+
+#[tokio::test]
+async fn the_small_admin_pages_answer_as_expected() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+
+    assert_eq!(location(&site.get("/admin/login/code", None).await), "/admin/login", "no code step without a password first");
+    let notices = [
+        ("saved", "Saved."),
+        ("published", "live on the site now"),
+        ("unpublished", "Moved back to drafts"),
+        ("deleted", "Deleted."),
+        ("uploaded", "Upload finished."),
+        ("approved", "Comment approved"),
+        ("rejected", "Comment rejected"),
+        ("backed_up", "Backup finished"),
+        ("mail_sent", "Test e-mail sent"),
+        ("password", "Password changed"),
+        ("key_revoked", "Key revoked"),
+        ("revoked", "Signed out on the other devices"),
+        ("revoked-one", "Signed out on that device"),
+        ("twostep_off", "Two-step sign-in is off"),
+        ("backup_started", "Backup started"),
+        ("backup_running", "A backup is already going"),
+        ("author_removed", "Author removed"),
+    ];
+    for (code, expected) in notices {
+        assert!(text(site.get(&format!("/admin?n={code}"), Some(&owner)).await).await.contains(expected), "{code}");
+    }
+    assert!(!text(site.get("/admin?n=%3Cscript%3E", Some(&owner)).await).await.contains("<script>alert"));
+
+    let preview = site.post("/admin/preview", "body_md=%23+Title%0A%0ASome+**bold**+text", Some(&owner)).await;
+    assert_eq!(preview.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert!(text(preview).await.contains("<strong>bold</strong>"));
+    let anon = site.post("/admin/preview", "body_md=x", None).await;
+    assert!(!anon.status().is_success(), "previews are for signed-in writers: {}", anon.status());
+
+    let blank = site.post("/admin/posts/new", "kind=work&title=&role=Builder&client=Someone&tags=a%2Cb&action=save", Some(&owner)).await;
+    assert_eq!(blank.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = text(blank).await;
+    assert!(page.contains("value=\"Builder\"") && page.contains("value=\"Someone\""), "what was typed is kept");
+
+    let change = |form: &'static str| {
+        let (site, owner) = (&site, &owner);
+        async move { site.post("/admin/password", form, Some(owner)).await.status() }
+    };
+    assert_eq!(
+        change("current=wrong-password-here&new=a-new-long-password&confirm=a-new-long-password").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(change("current=correct-horse-battery&new=short&confirm=short").await, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        change("current=correct-horse-battery&new=a-new-long-password&confirm=another-long-password").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let card = site.get("/share.png", None).await;
+    assert_eq!(card.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(site.get("/work", None).await.status(), StatusCode::OK);
+
+    let out = site.post("/admin/logout", "", Some(&owner)).await;
+    assert_eq!(location(&out), "/admin/login");
+    assert!(site.get("/admin", Some(&owner)).await.status().is_redirection(), "the session is gone on the server too");
+    assert_eq!(location(&site.post("/admin/logout", "", None).await), "/admin/login");
+}
+
+fn png_with_alpha(edge: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::RgbaImage::from_pixel(edge, edge, image::Rgba([10, 200, 120, 90]))
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+fn mp4() -> Vec<u8> {
+    let mut bytes = b"\0\0\0\x18ftypisom\0\0\0\0isomiso2".to_vec();
+    bytes.resize(4096, 0);
+    bytes
+}
+
+#[tokio::test]
+async fn uploads_are_judged_by_what_they_are_not_what_they_are_called() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let refused = |name: &'static str, bytes: Vec<u8>, expected: &'static str| {
+        let (site, owner) = (&site, &owner);
+        async move {
+            let res = site.upload(name, &bytes, owner).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{name}");
+            let page = text(res).await;
+            assert!(page.contains(expected), "{name}: wanted {expected}");
+        }
+    };
+    refused("clip.mov", b"\0\0\0\x14ftypqt  \0\0\0\0qt  ".to_vec(), "Convert .mov and .heic first").await;
+    refused("photo.jpg", b"<?php echo 1; ?>".to_vec(), "isn&#39;t a JPEG").await;
+    let mut big = jpeg(10, 10);
+    big.resize(5 * 1024 * 1024 + 10, 0);
+    refused("huge.jpg", big, "is larger than the").await;
+    let nothing = Request::post("/admin/media")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, &owner)
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x")
+        .body(Body::from("--x\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhi\r\n--x--\r\n"))
+        .unwrap();
+    assert!(text(site.send(nothing).await).await.contains("Choose at least one file"));
+
+    assert_eq!(site.upload("logo.png", &png_with_alpha(300), &owner).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(site.upload("clip.mp4", &mp4(), &owner).await.status(), StatusCode::SEE_OTHER);
+    let mut webm = vec![0x1a, 0x45, 0xdf, 0xa3];
+    webm.resize(2048, 0);
+    assert_eq!(
+        site.upload("renamed.jpg", &webm, &owner).await.status(),
+        StatusCode::SEE_OTHER,
+        "a WebM is kept as a WebM whatever its name"
+    );
+
+    let library: serde_json::Value = serde_json::from_str(&text(site.get("/admin/media.json", Some(&owner)).await).await).unwrap();
+    let files: Vec<&str> = library.as_array().unwrap().iter().map(|m| m["url"].as_str().unwrap_or("")).collect();
+    assert!(files.iter().any(|f| f.ends_with(".webm")) && files.iter().any(|f| f.ends_with(".mp4")), "{files:?}");
+    assert!(files.iter().any(|f| f.ends_with(".webp") || f.ends_with(".png")), "a see-through image keeps its transparency: {files:?}");
+    let video = files.iter().find(|f| f.ends_with(".mp4")).unwrap();
+    let served = site.get(video, None).await;
+    assert_eq!(served.headers()[header::CONTENT_TYPE], "video/mp4");
+
+    let json = Request::post("/admin/media")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::COOKIE, &owner)
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x");
+    let mut body = b"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.jpg\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&jpeg(200, 100));
+    body.extend_from_slice(b"\r\n--x--\r\n");
+    let added: serde_json::Value = serde_json::from_str(&text(site.send(json.body(Body::from(body)).unwrap()).await).await).unwrap();
+    assert_eq!(added.as_array().unwrap().len(), 1);
+
+    let ids = "1%2C2%2C4";
+    assert_eq!(location(&site.post("/admin/gallery/add", &format!("media_ids={ids}"), Some(&owner)).await), "/admin/gallery?n=saved");
+    let wall = text(site.get("/admin/gallery?n=saved", Some(&owner)).await).await;
+    assert!(wall.contains("Saved.") && wall.contains("/media/"));
+    assert_eq!(site.get("/gallery", None).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn video_uploads_can_be_switched_off() {
+    let site = Site::with(|cfg| cfg.video_uploads = false).await;
+    let owner = site.owner().await;
+    let res = site.upload("clip.mp4", &mp4(), &owner).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(text(res).await.contains("video uploads are off"));
+}
+
+#[tokio::test]
+async fn the_owner_moderates_comments_from_the_queue() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Open thread").await;
+    site.publish(&owner, "Open thread").await;
+    site.publish(&owner, "Open thread").await;
+    assert_eq!(site.get("/blog/open-thread-3", None).await.status(), StatusCode::OK, "a taken address gets a number");
+    for (name, body) in [("Dewi", "Lovely post"), ("Spam", "Buy now"), ("Agus", "Hello there")] {
+        assert_eq!(beranda_test_comment(&site, name, "", body).await, StatusCode::SEE_OTHER);
+    }
+    let act = |id: i64, form: &'static str| {
+        let (site, owner) = (&site, &owner);
+        async move { site.post(&format!("/admin/comments/{id}"), form, Some(owner)).await }
+    };
+    assert_eq!(act(1, "action=praise").await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(location(&act(1, "action=approve&back=%2Fadmin").await), "/admin?n=approved");
+    assert!(
+        location(&act(2, "action=reject&back=https%3A%2F%2Fevil.example").await).starts_with("/admin/comments"),
+        "only the admin's own pages are gone back to"
+    );
+    assert!(location(&act(3, "action=delete").await).starts_with("/admin/comments"));
+    assert!(act(99, "action=approve").await.status().is_redirection());
+
+    assert!(text(site.get("/admin/comments?status=approved", Some(&owner)).await).await.contains("Lovely post"));
+    let rejected = text(site.get("/admin/comments?status=rejected", Some(&owner)).await).await;
+    assert!(rejected.contains("Buy now") && !rejected.contains("Hello there"));
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("From Dewi") && log.contains("From Spam") && log.contains("From Agus"));
+}
+
+#[tokio::test]
+async fn invitations_and_reset_links_go_out_by_e_mail_when_there_is_a_mail_server() {
+    let mail = || beranda::config::Mail { smtp_url: "smtp://127.0.0.1:1".into(), from: "site@example.com".into(), to: String::new() };
+    let site = Site::with(|cfg| cfg.mail = Some(mail())).await;
+    let owner = site.owner().await;
+    let invited = site.post("/admin/authors", "name=Rina+Wijaya&username=rina&email=rina%40example.com", Some(&owner)).await;
+    assert_eq!(invited.status(), StatusCode::OK);
+    let page = text(invited).await;
+    assert!(page.contains("/admin/reset?token="), "the link is shown as well, in case the e-mail never arrives");
+    let token = between(&page, "/admin/reset?token=", "<").to_string();
+    assert_eq!(site.post("/admin/forgot", "username=rina", None).await.status(), StatusCode::OK, "an invited account gets no reset link");
+    site.post("/admin/reset", &format!("token={token}&new={AUTHOR_PASSWORD}&confirm={AUTHOR_PASSWORD}"), None).await;
+
+    assert_eq!(site.post("/admin/forgot", "username=rina", None).await.status(), StatusCode::OK);
+    assert_eq!(
+        site.post("/admin/forgot", "username=RINA%40example.com", None).await.status(),
+        StatusCode::OK,
+        "asking again so soon sends nothing new"
+    );
+    let rina = site.sign_in("rina", AUTHOR_PASSWORD).await;
+    assert_eq!(site.get("/admin", Some(&rina)).await.status(), StatusCode::OK, "asking for a link changes nothing until it is used");
+    let links = "section=links&email=owner%40example.com&links=".to_string()
+        + &encode(
+            "GitHub | https://github.com/example\nX | https://x.com/example\nInstagram | https://www.instagram.com/example\nThreads | https://threads.net/@example\nFacebook | https://fb.com/example\nLinkedIn | https://linkedin.com/in/example\nBlog | https://example.org",
+        );
+    assert_eq!(site.post("/admin/settings", &links, Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    let home = text(site.get("/", None).await).await;
+    for icon in ["#github", "#x\"", "#instagram", "#threads", "#facebook", "#linkedin", "#link\""] {
+        assert!(home.contains(icon), "missing icon {icon}");
+    }
 }
