@@ -512,7 +512,7 @@ async fn call(app: &AppState, key: &Key, who: Actor, tool: &str, args: Args) -> 
     match tool {
         "list_posts" => {
             let kind = if args.string("kind", 10)?.as_deref() == Some("work") { "work" } else { "blog" };
-            let posts = app.db.run(move |c| Ok(models::all_posts(c, kind, offset)?)).await?;
+            let posts = app.db.run(move |c| Ok(models::all_posts(c, kind, None, offset)?)).await?;
             Ok(json!({ "posts": posts.iter().map(|p| post_json(app, p)).collect::<Vec<_>>() }))
         }
         "get_post" => {

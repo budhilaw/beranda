@@ -1,40 +1,83 @@
 use crate::{AppState, util};
-use lettre::{Message, SmtpTransport, Transport, message::header::ContentType};
+use lettre::{Message, SmtpTransport, Transport, message::header::ContentType, transport::smtp::authentication::Credentials};
 use std::{sync::atomic::Ordering, time::Duration};
+
+/// True when a mail server is set, in the environment or on the Settings page.
+pub fn ready(app: &AppState) -> bool {
+    app.cfg.mail.is_some() || app.site().smtp.ready()
+}
+
+/// The environment's mail server, when there is one, wins over the Settings page.
+pub fn from_env(app: &AppState) -> bool {
+    app.cfg.mail.is_some()
+}
 
 /// The inbox alerts go to: `BERANDA_MAIL_TO`, or the address in Settings.
 pub fn recipient(app: &AppState) -> Option<String> {
-    let mail = app.cfg.mail.as_ref()?;
-    Some(if mail.to.is_empty() { app.site().email.clone() } else { mail.to.clone() }).filter(|to| !to.is_empty())
+    if !ready(app) {
+        return None;
+    }
+    let to = app.cfg.mail.as_ref().map(|m| m.to.clone()).unwrap_or_default();
+    Some(if to.is_empty() { app.site().email.clone() } else { to }).filter(|to| !to.is_empty())
 }
 
-/// Sends one plain-text message and waits for the server's answer.
+/// Sends one plain-text message to the owner and waits for the server's answer.
 pub fn send_now(app: &AppState, subject: &str, body: String) -> Result<(), String> {
-    let mail = app.cfg.mail.as_ref().ok_or("E-mail isn't set up.")?;
-    let to = recipient(app).ok_or("There's no address to send to.")?;
+    if !ready(app) {
+        return Err("E-mail isn't set up.".into());
+    }
+    let to = recipient(app).ok_or("There's no address to send to. Add your e-mail under Settings, Links.")?;
+    send_to(app, &to, subject, body)
+}
+
+/// Sends one plain-text message to any address and waits for the server's answer.
+pub fn send_to(app: &AppState, to: &str, subject: &str, body: String) -> Result<(), String> {
+    let site = app.site();
+    let from = app.cfg.mail.as_ref().map_or(site.smtp.from.as_str(), |m| m.from.as_str());
     let message = Message::builder()
-        .from(mail.from.parse().map_err(|_| "BERANDA_MAIL_FROM isn't an e-mail address.")?)
+        .from(from.parse().map_err(|_| "The From address isn't an e-mail address.")?)
         .to(to.parse().map_err(|_| "The address to send to isn't valid.")?)
         .subject(subject)
         .header(ContentType::TEXT_PLAIN)
         .body(body)
         .map_err(|e| e.to_string())?;
-    // The URL carries the password, so errors that quote it are cut down to the server's reply.
-    let mailer = SmtpTransport::from_url(&mail.smtp_url)
-        .map_err(|_| "BERANDA_SMTP_URL isn't a valid smtp:// or smtps:// address.")?
-        .timeout(Some(Duration::from_secs(10)))
-        .build();
-    mailer.send(&message).map(|_| ()).map_err(|e| e.to_string().replace(&mail.smtp_url, "[smtp url]"))
+    let timeout = Some(Duration::from_secs(10));
+    if let Some(mail) = &app.cfg.mail {
+        // The URL carries the password, so errors that quote it are cut down to the server's reply.
+        let mailer = SmtpTransport::from_url(&mail.smtp_url)
+            .map_err(|_| "BERANDA_SMTP_URL isn't a valid smtp:// or smtps:// address.")?
+            .timeout(timeout)
+            .build();
+        return mailer.send(&message).map(|_| ()).map_err(|e| e.to_string().replace(&mail.smtp_url, "[smtp url]"));
+    }
+    let smtp = &site.smtp;
+    if !smtp.ready() {
+        return Err("E-mail isn't set up.".into());
+    }
+    // Both choices encrypt the connection; there is no plain-text one.
+    let builder = if smtp.security == "starttls" { SmtpTransport::starttls_relay(&smtp.host) } else { SmtpTransport::relay(&smtp.host) }
+        .map_err(|_| "The mail server's name isn't valid.")?;
+    let mut builder = builder.port(smtp.port).timeout(timeout);
+    if !smtp.username.is_empty() {
+        builder = builder.credentials(Credentials::new(smtp.username.clone(), smtp.password.clone()));
+    }
+    builder.build().send(&message).map(|_| ()).map_err(|e| {
+        let said = e.to_string();
+        if smtp.password.is_empty() { said } else { said.replace(&smtp.password, "[password]") }
+    })
 }
 
 fn send(app: &AppState, subject: String, body: String) {
-    if recipient(app).is_none() {
-        return;
-    }
+    let Some(to) = recipient(app) else { return };
+    post(app, to, subject, body);
+}
+
+/// Sends in the background; a failure goes to the server log.
+pub fn post(app: &AppState, to: String, subject: String, body: String) {
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = send_now(&app, &subject, body) {
-            eprintln!("alert e-mail failed: {e}");
+        if let Err(e) = send_to(&app, &to, &subject, body) {
+            eprintln!("e-mail failed: {e}");
         }
     });
 }
@@ -44,12 +87,12 @@ fn when(app: &AppState) -> String {
     format!("{} (UTC{})", util::date_time(util::now(), site.utc_offset), site.offset_label())
 }
 
-pub fn signed_in(app: &AppState, ip: std::net::IpAddr, device: &str) {
+pub fn signed_in(app: &AppState, ip: std::net::IpAddr, device: &str, account: &str) {
     let base = &app.cfg.base_url;
     let body = format!(
-        "Someone just signed in to {base}/admin.\n\nDevice: {device}\nAddress: {ip}\nTime: {}\n\n\
+        "Someone just signed in to {base}/admin.\n\nAccount: {account}\nDevice: {device}\nAddress: {ip}\nTime: {}\n\n\
          If this was you, there's nothing to do.\n\
-         If it wasn't, change your password and sign out the other devices:\n{base}/admin/settings?tab=security\n",
+         If it wasn't, change that account's password and sign out its other devices:\n{base}/admin/settings?tab=security\n",
         when(app)
     );
     send(app, format!("New sign-in to {}", app.site().name), body);
@@ -113,4 +156,35 @@ pub fn backup_failed(app: &AppState, why: &str) {
         app.cfg.base_url
     );
     send(app, format!("Backup failed on {}", app.site().name), body);
+}
+
+/// The link that lets someone pick a new password. It goes only to the account's own address.
+pub fn reset_link(app: &AppState, to: String, link: &str) {
+    let body = format!(
+        "Someone asked to reset the password for your account on {}.\n\n\
+         Open this link within one hour to choose a new one:\n{link}\n\n\
+         If you didn't ask, ignore this e-mail. Your password stays as it is.\n",
+        app.cfg.base_url
+    );
+    post(app, to, format!("Reset your password on {}", app.site().name), body);
+}
+
+pub fn invite(app: &AppState, to: String, name: &str, link: &str) {
+    let site = app.site();
+    let body = format!(
+        "Hello {name},\n\nYou've been added as an author on {} ({}).\n\n\
+         Open this link within seven days to choose your password:\n{link}\n\n\
+         If you weren't expecting this, ignore this e-mail.\n",
+        site.name, app.cfg.base_url
+    );
+    post(app, to, format!("You're invited to write on {}", site.name), body);
+}
+
+pub fn password_was_reset(app: &AppState, to: String) {
+    let body = format!(
+        "The password for your account on {} was just changed through a reset link. Every device was signed out.\n\n\
+         If this wasn't you, reset it again and check who can read this inbox:\n{}/admin/forgot\n",
+        app.cfg.base_url, app.cfg.base_url
+    );
+    post(app, to, format!("Your password on {} was changed", app.site().name), body);
 }

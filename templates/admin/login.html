@@ -7,6 +7,7 @@
   <p class="alert" role="alert">There's no owner account yet. Open the setup link that beranda printed in the server log when it started.</p>
   {% else %}
   {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  {% if let Some(n) = notice %}<p class="notice" role="status">{{ n }}</p>{% endif %}
   <form method="post" action="/admin/login" class="stack">
     <div class="field">
       <label for="l-user">Username or e-mail</label>
@@ -19,6 +20,7 @@
     {% if let Some(key) = turnstile %}{% include "_turnstile.html" %}{% endif %}
     <button class="button" type="submit">Continue</button>
   </form>
+  <p><a href="/admin/forgot">Forgot your password?</a></p>
   {% endif %}
   <p><a href="/">Back to the site</a></p>
 </section>

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head author-head">
+  {% if let Some(m) = a.avatar %}
+  <img class="author-photo" src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">
+  {% else %}
+  <span class="author-photo author-initial" aria-hidden="true">{{ a.initial() }}</span>
+  {% endif %}
+  <div>
+    <p class="meta">{{ a.role_label() }}</p>
+    <h1 class="display h1">{{ a.name }}</h1>
+    {% for line in a.bio_paragraphs() %}<p class="lead">{{ line }}</p>{% endfor %}
+  </div>
+</header>
+{% if posts.is_empty() %}
+<p class="empty">Nothing published under this name yet.</p>
+{% else %}
+<section class="author-posts" aria-labelledby="author-posts-h">
+<h2 class="display h3" id="author-posts-h">{{ posts.len() }} post{% if posts.len() != 1 %}s{% endif %}</h2>
+<ul class="entries">
+  {% for p in posts %}
+  <li class="entry">
+    <div class="entry-text">
+      <p class="meta">{{ p.kind_label() }} · <time datetime="{{ p.date_iso }}">{{ p.date }}</time></p>
+      <h3 class="display h3"><a href="{{ p.url() }}">{{ p.title }}</a></h3>
+      {% if !p.summary.is_empty() %}<p>{{ p.summary }}</p>{% endif %}
+    </div>
+    {% if let Some(m) = p.thumb %}
+    <a class="entry-image" href="{{ p.url() }}" tabindex="-1" aria-hidden="true">
+      <img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+    </a>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<p class="back"><a href="/blog">All posts</a></p>
+</section>
+{% endif %}
+{% endblock %}

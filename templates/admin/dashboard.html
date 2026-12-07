@@ -5,6 +5,7 @@
 <h1 class="display page-title">Overview</h1>
 <div class="over{% if empty_site %} is-new{% endif %}">
   <div class="over-main">
+    {% if c.owner %}
     <section aria-labelledby="waiting-h">
       <h2 class="display section-title" id="waiting-h">Comments waiting{% if !waiting.is_empty() %} <span class="count">{{ waiting.len() }}</span>{% endif %}</h2>
       {% if waiting.is_empty() %}
@@ -17,6 +18,23 @@
       </ul>
       {% endif %}
     </section>
+    {% endif %}
+
+    {% if !scheduled.is_empty() %}
+    <section aria-labelledby="sched-h">
+      <h2 class="display section-title" id="sched-h">Scheduled</h2>
+      <ul class="list">
+        {% for p in scheduled %}
+        <li>
+          <div class="list-main">
+            <a class="list-title" href="/admin/posts/{{ p.id }}">{{ p.title }}</a>
+            <span class="hint">{% if p.is_blog() %}Blog{% else %}Work{% endif %} · goes live {{ p.date }}</span>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
 
     {% if !empty_site %}
     <section aria-labelledby="drafts-h">
@@ -43,8 +61,8 @@
     <h2 class="display section-title" id="start-h">{% if empty_site %}The site is empty. Start here{% else %}Add something{% endif %}</h2>
     <ul class="starts">
       <li><a class="start" href="/admin/posts/new?kind=blog"><span class="start-mark t-blog" aria-hidden="true"></span><span class="start-text"><strong>Write a blog post</strong><span class="hint">Markdown or the visual editor, with photos and video.</span></span></a></li>
-      <li><a class="start" href="/admin/posts/new?kind=work"><span class="start-mark t-work" aria-hidden="true"></span><span class="start-text"><strong>Add a project</strong><span class="hint">For the Work page.</span></span></a></li>
-      <li><a class="start" href="/admin/gallery"><span class="start-mark t-gallery" aria-hidden="true"></span><span class="start-text"><strong>Add photos</strong><span class="hint">For the gallery.</span></span></a></li>
+      {% if c.owner %}<li><a class="start" href="/admin/posts/new?kind=work"><span class="start-mark t-work" aria-hidden="true"></span><span class="start-text"><strong>Add a project</strong><span class="hint">For the Work page.</span></span></a></li>
+      <li><a class="start" href="/admin/gallery"><span class="start-mark t-gallery" aria-hidden="true"></span><span class="start-text"><strong>Add photos</strong><span class="hint">For the gallery.</span></span></a></li>{% endif %}
       {% if empty_site %}<li><a class="start" href="/admin/settings"><span class="start-mark t-settings" aria-hidden="true"></span><span class="start-text"><strong>Fill in the home page</strong><span class="hint">Name, headline, portrait and links.</span></span></a></li>{% endif %}
     </ul>
   </aside>

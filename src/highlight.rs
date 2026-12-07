@@ -345,6 +345,28 @@ mod tests {
     }
 
     #[test]
+    fn every_listed_language_marks_its_own_comments_and_keywords() {
+        let cases = [
+            ("go", "func main() { // hi\n}", "func", "// hi"),
+            ("ts", "const a = `x`; /* note */", "const", "/* note */"),
+            ("java", "class A { /* note */ }", "class", "/* note */"),
+            ("python", "def f(): # hi", "def", "# hi"),
+            ("bash", "if true; then # hi", "then", "# hi"),
+            ("sql", "SELECT 1 -- hi", "SELECT", "-- hi"),
+            ("nix", "let a = 1; in a # hi", "let", "# hi"),
+            ("yaml", "on: true # hi", "true", "# hi"),
+        ];
+        for (lang, code, keyword, comment) in cases {
+            let html = highlight(lang, code);
+            assert!(html.contains(&format!("<span class=\"tk-k\">{keyword}</span>")), "{lang}: {html}");
+            assert!(html.contains(&format!("<span class=\"tk-c\">{comment}</span>")), "{lang}: {html}");
+        }
+        let json = highlight("json", "{\"a\": null, \"n\": 1.5}");
+        assert!(json.contains("<span class=\"tk-k\">null</span>") && json.contains("<span class=\"tk-s\">\"a\"</span>"), "{json}");
+        assert!(highlight("go", "s := `raw \"text\"`").contains("tk-s"));
+    }
+
+    #[test]
     fn unknown_language_is_only_escaped() {
         assert_eq!(highlight("brainfuck", "<+>&"), "&lt;+&gt;&amp;");
     }

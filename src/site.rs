@@ -55,6 +55,70 @@ pub struct Site {
     pub comments_enabled: bool,
     pub lang: String,
     pub secret: String,
+    /// A Google Analytics measurement id, or empty for no analytics.
+    pub ga_id: String,
+    /// The footer line as typed. Empty shows the default.
+    pub footer: String,
+    pub smtp: Smtp,
+    /// More than one account, so posts carry a byline.
+    pub bylines: bool,
+}
+
+/// The outgoing mail server as set on the Settings page.
+#[derive(Default, Clone)]
+pub struct Smtp {
+    pub host: String,
+    pub port: u16,
+    /// "tls" for a server that speaks TLS from the first byte, "starttls" for one that upgrades.
+    pub security: String,
+    pub username: String,
+    pub password: String,
+    pub from: String,
+}
+
+impl Smtp {
+    pub fn ready(&self) -> bool {
+        !self.host.is_empty() && !self.from.is_empty()
+    }
+}
+
+pub const FOOTER_DEFAULT: &str = "© {year} {name}. Built with [Beranda](https://github.com/budhilaw/beranda).";
+
+/// The footer line as HTML: plain text, with `[label](address)` turned into links.
+pub fn footer_html(raw: &str, year: i64, name: &str) -> String {
+    let raw = if raw.trim().is_empty() { FOOTER_DEFAULT } else { raw.trim() };
+    let text = raw.replace("{year}", &year.to_string()).replace("{name}", name);
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(open) = rest.find('[') {
+        let link = rest[open + 1..].find("](").and_then(|mid| {
+            let (label, after) = (&rest[open + 1..open + 1 + mid], &rest[open + mid + 3..]);
+            let end = after.find(')')?;
+            let url = &after[..end];
+            let ok = url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:") || url.starts_with('/');
+            (ok && !label.is_empty() && !label.contains('[')).then(|| (label, url, open + mid + 3 + end + 1))
+        });
+        match link {
+            Some((label, url, next)) => {
+                out.push_str(&util::xml_escape(&rest[..open]));
+                out.push_str(&format!("<a href=\"{}\">{}</a>", util::xml_escape(url), util::xml_escape(label)));
+                rest = &rest[next..];
+            }
+            None => {
+                out.push_str(&util::xml_escape(&rest[..=open]));
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    out.push_str(&util::xml_escape(rest));
+    out
+}
+
+/// A measurement id as Google writes it, like G-AB12CD34EF.
+pub fn clean_ga_id(input: &str) -> Option<String> {
+    let id = input.trim().to_uppercase();
+    let tail = id.strip_prefix("G-")?;
+    ((4..=20).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(id)
 }
 
 impl Site {
@@ -103,6 +167,17 @@ impl Site {
             comments_enabled: take("comments_enabled") != "0",
             lang: Some(take("lang")).filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
             secret,
+            ga_id: clean_ga_id(&take("ga_id")).unwrap_or_default(),
+            footer: take("footer"),
+            smtp: Smtp {
+                host: take("smtp_host"),
+                port: take("smtp_port").parse().unwrap_or(465),
+                security: Some(take("smtp_security")).filter(|s| s == "starttls").unwrap_or_else(|| "tls".into()),
+                username: take("smtp_user"),
+                password: take("smtp_pass"),
+                from: take("smtp_from"),
+            },
+            bylines: models::author_count(conn)? > 1,
         })
     }
 

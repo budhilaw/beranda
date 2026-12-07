@@ -157,6 +157,28 @@ pub async fn run(app: &AppState) -> Result<String, String> {
     result
 }
 
+/// Starts a backup in the background and returns at once. False when one is already going.
+pub fn spawn(app: &AppState, who: crate::auth::Actor) -> bool {
+    use std::sync::atomic::Ordering;
+    if app.backup_busy.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        let (event, note) = match run(&app).await {
+            Ok(note) => ("backup_made", note),
+            Err(why) => ("backup_failed", why),
+        };
+        let _ = crate::auth::record(&app, &who, event, &note).await;
+        app.backup_busy.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+pub fn busy(app: &AppState) -> bool {
+    app.backup_busy.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Checks once a minute whether a backup is due. A failed one is tried again after an hour.
 pub fn start(app: AppState) {
     if app.cfg.backup_bucket().is_none() {
@@ -175,10 +197,11 @@ pub fn start(app: AppState) {
                     .await;
                 if let Ok((at, ok)) = last {
                     let wait = if ok { every * 3600 } else { 3600 };
-                    if now - at >= wait
-                        && let Err(why) = run(&app).await
-                    {
-                        eprintln!("scheduled backup failed: {why}");
+                    if now - at >= wait && !app.backup_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        if let Err(why) = run(&app).await {
+                            eprintln!("scheduled backup failed: {why}");
+                        }
+                        app.backup_busy.store(false, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
             }

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     AppState,
-    auth::{self, Admin},
+    auth::{self, Owner},
     error::AppError,
     models::{self, GalleryItem},
     util, view,
@@ -35,9 +35,9 @@ struct GalleryAdmin {
     items: Vec<GalleryItem>,
 }
 
-async fn gallery_page(_: Admin, State(app): State<AppState>, Query(q): Query<Notice>) -> Result<Response, AppError> {
+async fn gallery_page(Owner(who): Owner, State(app): State<AppState>, Query(q): Query<Notice>) -> Result<Response, AppError> {
     let items = app.db.run(|c| Ok(models::gallery(c, 2000)?)).await?;
-    view::page(GalleryAdmin { c: chrome(&app, "gallery", q.n.as_deref()).await?, items })
+    view::page(GalleryAdmin { c: chrome(&app, &who, "gallery", q.n.as_deref()).await?, items })
 }
 
 pub(crate) async fn append_to_gallery(app: &AppState, media_ids: Vec<i64>) -> Result<(), AppError> {
@@ -57,7 +57,7 @@ pub(crate) async fn append_to_gallery(app: &AppState, media_ids: Vec<i64>) -> Re
     app.reload_site().await
 }
 
-async fn upload_gallery(Admin(who): Admin, State(app): State<AppState>, form: Multipart) -> Result<Response, AppError> {
+async fn upload_gallery(Owner(who): Owner, State(app): State<AppState>, form: Multipart) -> Result<Response, AppError> {
     let stored = receive(&app, form).await?;
     note_upload(&app, &who, stored.len()).await?;
     append_to_gallery(&app, stored.iter().map(|m| m.id).collect()).await?;
@@ -69,7 +69,7 @@ struct AddInput {
     media_ids: String,
 }
 
-async fn add_to_gallery(Admin(who): Admin, State(app): State<AppState>, Form(input): Form<AddInput>) -> Result<Response, AppError> {
+async fn add_to_gallery(Owner(who): Owner, State(app): State<AppState>, Form(input): Form<AddInput>) -> Result<Response, AppError> {
     append_to_gallery(&app, parse_ids(&input.media_ids)).await?;
     auth::record(&app, &who, "gallery_saved", "Added photos").await?;
     Ok(Redirect::to("/admin/gallery?n=saved").into_response())
@@ -78,7 +78,7 @@ async fn add_to_gallery(Admin(who): Admin, State(app): State<AppState>, Form(inp
 /// One form covers the whole page: captions, alt text, moving a photo up or down, removing one.
 /// Photos are stored in the order their fields arrive.
 async fn save_gallery(
-    Admin(who): Admin,
+    Owner(who): Owner,
     State(app): State<AppState>,
     Form(fields): Form<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {

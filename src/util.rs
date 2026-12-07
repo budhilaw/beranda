@@ -223,6 +223,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ago_uses_the_largest_unit_that_fits() {
+        let now = unix_from_civil(2026, 6, 15, 12, 0);
+        assert_eq!(ago(now - 30, now, 0), "Just now");
+        assert_eq!(ago(now - 180, now, 0), "3 minutes ago");
+        assert_eq!(ago(now - 3600, now, 0), "1 hour ago");
+        assert_eq!(ago(now - 2 * 86_400, now, 0), "2 days ago");
+        assert_eq!(ago(now - 40 * 86_400, now, 0), date_long(now - 40 * 86_400, 0));
+    }
+
+    #[test]
     fn base64_reads_both_alphabets_and_refuses_junk() {
         assert_eq!(unbase64("aGVsbG8=").unwrap(), b"hello");
         assert_eq!(unbase64("aGVsbG8").unwrap(), b"hello");

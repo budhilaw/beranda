@@ -30,6 +30,7 @@ impl Assets {
             ("site.js", "text/javascript; charset=utf-8", Bytes::from_static(include_bytes!("../assets/site.js"))),
             ("icons.svg", "image/svg+xml", Bytes::from_static(include_bytes!("../assets/icons.svg"))),
             ("turnstile.js", "text/javascript; charset=utf-8", Bytes::from_static(include_bytes!("../assets/turnstile.js"))),
+            ("analytics.js", "text/javascript; charset=utf-8", Bytes::from_static(include_bytes!("../assets/analytics.js"))),
             ("admin.js", "text/javascript; charset=utf-8", Bytes::from_static(include_bytes!("../assets/admin.js"))),
             font!("literata-latin-500-normal.woff2"),
             font!("barlow-latin-400-normal.woff2"),

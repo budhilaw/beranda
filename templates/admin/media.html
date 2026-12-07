@@ -29,6 +29,7 @@
     {% endif %}
     <p class="media-name">{{ m.original_name }}</p>
     <p class="hint">{% if !m.is_video() %}{{ m.width }} × {{ m.height }} · {% endif %}{{ m.size_label() }}</p>
+    {% if c.owner %}
     <details class="fold">
     <summary>Describe or delete</summary>
     <form method="post" action="/admin/media/{{ m.id }}" class="media-alt">
@@ -53,6 +54,7 @@
       <button class="button danger" type="submit">Delete</button>
     </form>
     </details>
+    {% endif %}
   </li>
   {% endfor %}
 </ul>

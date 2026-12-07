@@ -34,6 +34,8 @@ struct PostsPage {
     kind: &'static str,
     label: &'static str,
     posts: Vec<Post>,
+    /// Shows who wrote each post, once there is more than one account.
+    bylines: bool,
 }
 
 #[derive(Deserialize)]
@@ -46,11 +48,19 @@ fn kind_of(input: Option<&str>) -> &'static str {
     if input == Some("work") { "work" } else { "blog" }
 }
 
-async fn posts(_: Admin, State(app): State<AppState>, Query(q): Query<KindQuery>) -> Result<Response, AppError> {
-    let kind = kind_of(q.kind.as_deref());
+/// Work is the owner's portfolio; authors write blog posts.
+fn kind_for(who: &Actor, input: Option<&str>) -> Result<&'static str, AppError> {
+    let kind = kind_of(input);
+    if kind == "work" && !who.owner { Err(AppError::Forbidden) } else { Ok(kind) }
+}
+
+async fn posts(Admin(who): Admin, State(app): State<AppState>, Query(q): Query<KindQuery>) -> Result<Response, AppError> {
+    let kind = kind_for(&who, q.kind.as_deref())?;
     let offset = app.site().utc_offset;
-    let posts = app.db.run(move |c| Ok(models::all_posts(c, kind, offset)?)).await?;
-    view::page(PostsPage { c: chrome(&app, kind, q.n.as_deref()).await?, kind, label: models::kind_label(kind), posts })
+    let only = who.only_own();
+    let (posts, bylines) = app.db.run(move |c| Ok((models::all_posts(c, kind, only, offset)?, models::author_count(c)? > 1))).await?;
+    let bylines = bylines && who.owner && kind == "blog";
+    view::page(PostsPage { c: chrome(&app, &who, kind, q.n.as_deref()).await?, kind, label: models::kind_label(kind), posts, bylines })
 }
 
 #[derive(Template)]
@@ -89,6 +99,9 @@ fn blank_post(kind: &str) -> Post {
         comments_open: true,
         updated_at: 0,
         tags: Vec::new(),
+        author_id: 0,
+        author_name: String::new(),
+        author_slug: String::new(),
         thumb: None,
         date: String::new(),
         date_iso: String::new(),
@@ -102,6 +115,7 @@ fn ids_of(media: &[Media]) -> String {
 
 async fn editor(
     app: &AppState,
+    who: &Actor,
     p: Post,
     attached: Vec<Media>,
     notice: Option<&str>,
@@ -110,7 +124,7 @@ async fn editor(
     let site = app.site();
     let section = kind_of(Some(&p.kind));
     Ok(PostEditor {
-        c: chrome(app, section, notice).await?,
+        c: chrome(app, who, section, notice).await?,
         attached_ids: ids_of(&attached),
         published_local: p.published_at.map(|t| util::datetime_local(t, site.utc_offset)).unwrap_or_default(),
         offset_label: site.offset_label(),
@@ -120,11 +134,17 @@ async fn editor(
     })
 }
 
-async fn new_post(_: Admin, State(app): State<AppState>, Query(q): Query<KindQuery>) -> Result<Response, AppError> {
-    view::page(editor(&app, blank_post(kind_of(q.kind.as_deref())), Vec::new(), None, None).await?)
+async fn new_post(Admin(who): Admin, State(app): State<AppState>, Query(q): Query<KindQuery>) -> Result<Response, AppError> {
+    let kind = kind_for(&who, q.kind.as_deref())?;
+    view::page(editor(&app, &who, blank_post(kind), Vec::new(), None, None).await?)
 }
 
-async fn edit_post(_: Admin, State(app): State<AppState>, Path(id): Path<i64>, Query(q): Query<Notice>) -> Result<Response, AppError> {
+async fn edit_post(
+    Admin(who): Admin,
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<Notice>,
+) -> Result<Response, AppError> {
     let offset = app.site().utc_offset;
     let (p, attached) = app
         .db
@@ -134,7 +154,11 @@ async fn edit_post(_: Admin, State(app): State<AppState>, Path(id): Path<i64>, Q
             Ok((p, attached))
         })
         .await?;
-    view::page(editor(&app, p, attached, q.n.as_deref(), None).await?)
+    // Someone else's post answers like one that isn't there.
+    if !who.may_edit(p.author_id) {
+        return Err(AppError::NotFound);
+    }
+    view::page(editor(&app, &who, p, attached, q.n.as_deref(), None).await?)
 }
 
 #[derive(Deserialize, Default)]
@@ -198,7 +222,7 @@ async fn update_post(
 
 async fn save_post(app: AppState, who: Actor, id: i64, input: PostInput) -> Result<Response, AppError> {
     let offset = app.site().utc_offset;
-    let kind = kind_of(Some(&input.kind));
+    let kind = kind_for(&who, Some(&input.kind))?;
     let title = input.title.trim().to_string();
     let link = input.link.trim().to_string();
     let error = problem(&input, offset);
@@ -223,6 +247,9 @@ async fn save_post(app: AppState, who: Actor, id: i64, input: PostInput) -> Resu
                 Ok((existing, thumb, attached))
             })
             .await?;
+        if existing.as_ref().is_some_and(|p| !who.may_edit(p.author_id)) {
+            return Err(AppError::NotFound);
+        }
         let mut p = existing.unwrap_or_else(|| blank_post(kind));
         p.title = title;
         p.slug = input.slug;
@@ -235,7 +262,7 @@ async fn save_post(app: AppState, who: Actor, id: i64, input: PostInput) -> Resu
         p.comments_open = input.comments_open.is_some();
         p.tags = models::parse_tags(&input.tags);
         p.thumb = thumb;
-        let page = editor(&app, p, attached, None, Some(error.into())).await?;
+        let page = editor(&app, &who, p, attached, None, Some(error.into())).await?;
         return view::page_with_status(StatusCode::UNPROCESSABLE_ENTITY, page);
     }
 
@@ -252,6 +279,10 @@ pub(crate) async fn write_post(app: &AppState, who: &Actor, id: i64, input: Post
     let media_ids = parse_ids(&input.media_ids);
     let thumb_id: Option<i64> = input.thumb_id.trim().parse().ok();
     let logged_title = title.clone();
+    let (only, writes_as) = (who.only_own(), who.writes_as());
+    if kind == "work" && !who.owner {
+        return Err(AppError::Forbidden);
+    }
     let (saved_id, outcome) = app
         .db
         .run(move |c| {
@@ -259,7 +290,14 @@ pub(crate) async fn write_post(app: &AppState, who: &Actor, id: i64, input: Post
             let current: Option<(String, Option<i64>)> = if id == 0 {
                 None
             } else {
-                Some(tx.query_row("SELECT status, published_at FROM posts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(AppError::NotFound)?)
+                let found: (String, Option<i64>, i64) = tx
+                    .query_row("SELECT status, published_at, author_id FROM posts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .optional()?
+                    .ok_or(AppError::NotFound)?;
+                if only.is_some_and(|me| me != found.2) {
+                    return Err(AppError::NotFound);
+                }
+                Some((found.0, found.1))
             };
             let was_published = current.as_ref().is_some_and(|(s, _)| s == "published");
             let (status, outcome) = match input.action.as_str() {
@@ -297,11 +335,13 @@ pub(crate) async fn write_post(app: &AppState, who: &Actor, id: i64, input: Post
                 now,
                 kind,
                 id,
+                writes_as,
             ];
             let saved_id = if id == 0 {
                 tx.execute(
                     "INSERT INTO posts (slug, title, summary, body_md, body_html, thumb_id, status, published_at, role, client, year, link, \
-                     comments_open, updated_at, kind, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?14 + ?16)",
+                     comments_open, updated_at, kind, created_at, author_id) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?14 + ?16, ?17)",
                     fields,
                 )?;
                 tx.last_insert_rowid()
@@ -309,7 +349,7 @@ pub(crate) async fn write_post(app: &AppState, who: &Actor, id: i64, input: Post
                 tx.execute(
                     "UPDATE posts SET slug = ?1, title = ?2, summary = ?3, body_md = ?4, body_html = ?5, thumb_id = ?6, status = ?7, \
                      published_at = ?8, role = ?9, client = ?10, year = ?11, link = ?12, comments_open = ?13, updated_at = ?14 \
-                     WHERE id = ?16 AND kind = ?15",
+                     WHERE id = ?16 AND kind = ?15 AND ?17 > 0",
                     fields,
                 )?;
                 id
@@ -337,11 +377,14 @@ pub(crate) async fn write_post(app: &AppState, who: &Actor, id: i64, input: Post
 }
 
 async fn delete_post(Admin(who): Admin, State(app): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
+    let only = who.only_own();
     let (kind, title): (String, String) = app
         .db
         .run(move |c| {
             let found = c
-                .query_row("SELECT kind, title FROM posts WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row("SELECT kind, title FROM posts WHERE id = ?1 AND (?2 IS NULL OR author_id = ?2)", params![id, only], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
                 .optional()?
                 .ok_or(AppError::NotFound)?;
             c.execute("DELETE FROM posts WHERE id = ?1", [id])?;

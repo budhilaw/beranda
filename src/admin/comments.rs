@@ -1,7 +1,7 @@
 use super::{Chrome, chrome};
 use crate::{
     AppState,
-    auth::{self, Admin},
+    auth::{self, Owner},
     error::AppError,
     models::{self, Comment, CommentCounts},
     view,
@@ -36,7 +36,7 @@ struct StatusQuery {
     n: Option<String>,
 }
 
-async fn comments(_: Admin, State(app): State<AppState>, Query(q): Query<StatusQuery>) -> Result<Response, AppError> {
+async fn comments(Owner(who): Owner, State(app): State<AppState>, Query(q): Query<StatusQuery>) -> Result<Response, AppError> {
     let status = match q.status.as_deref() {
         Some("approved") => "approved",
         Some("rejected") => "rejected",
@@ -46,7 +46,7 @@ async fn comments(_: Admin, State(app): State<AppState>, Query(q): Query<StatusQ
     let (items, counts) =
         app.db.run(move |c| Ok((models::comments_with_status(c, status, 200, offset)?, models::comment_counts(c)?))).await?;
     let back = format!("/admin/comments?status={status}");
-    view::page(CommentsPage { c: chrome(&app, "comments", q.n.as_deref()).await?, status, back, counts, items })
+    view::page(CommentsPage { c: chrome(&app, &who, "comments", q.n.as_deref()).await?, status, back, counts, items })
 }
 
 #[derive(Deserialize)]
@@ -57,7 +57,7 @@ struct ModerateInput {
 }
 
 async fn moderate(
-    Admin(who): Admin,
+    Owner(who): Owner,
     State(app): State<AppState>,
     Path(id): Path<i64>,
     Form(input): Form<ModerateInput>,

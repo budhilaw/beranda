@@ -52,6 +52,10 @@ struct App {
     last_notice: AtomicI64,
     last_alert: AtomicI64,
     csp: HeaderValue,
+    /// The same policy with Google Analytics let through, for public pages when an id is set.
+    csp_analytics: HeaderValue,
+    /// True while a backup started from the Settings page is still going.
+    backup_busy: std::sync::atomic::AtomicBool,
     site: RwLock<Arc<site::Site>>,
 }
 
@@ -80,7 +84,8 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
     let (loaded, has_owner) = db
         .run(|c| {
             render_again(c)?;
-            Ok((site::Site::load(c)?, c.query_row("SELECT EXISTS (SELECT 1 FROM admin)", [], |r| r.get::<_, bool>(0))?))
+            name_author_pages(c)?;
+            Ok((site::Site::load(c)?, c.query_row("SELECT EXISTS (SELECT 1 FROM users)", [], |r| r.get::<_, bool>(0))?))
         })
         .await
         .map_err(|e| anyhow::anyhow!("could not read settings: {e:?}"))?;
@@ -94,13 +99,23 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
     // Photos served from a bucket are named outright, so they load whatever scheme that address uses.
     let photos =
         cfg.media_bucket().map(|m| m.1.splitn(4, '/').take(3).collect::<Vec<_>>().join("/")).map(|o| format!(" {o}")).unwrap_or_default();
-    let csp = format!(
-        "default-src 'self'; img-src 'self' data: https:{photos}; media-src 'self' https:; style-src 'self'; script-src 'self'{outside}; \
-         frame-src https://www.youtube-nocookie.com https://player.vimeo.com{outside}; object-src 'none'; base-uri 'self'; \
-         form-action 'self'; frame-ancestors 'none'"
+    let policy = |scripts: &str, connect: &str| {
+        format!(
+            "default-src 'self'; img-src 'self' data: https:{photos}; media-src 'self' https:; style-src 'self'; \
+             script-src 'self'{outside}{scripts}; {connect}\
+             frame-src https://www.youtube-nocookie.com https://player.vimeo.com{outside}; object-src 'none'; base-uri 'self'; \
+             form-action 'self'; frame-ancestors 'none'"
+        )
+    };
+    let csp = policy("", "");
+    let csp_analytics = policy(
+        " https://www.googletagmanager.com",
+        "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://www.google.com; ",
     );
     let app: AppState = Arc::new(App {
         csp: HeaderValue::from_str(&csp)?,
+        csp_analytics: HeaderValue::from_str(&csp_analytics)?,
+        backup_busy: std::sync::atomic::AtomicBool::new(false),
         last_alert: AtomicI64::new(0),
         cfg,
         db,
@@ -150,6 +165,32 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
         .with_state(app.clone());
     backup::start(app);
     Ok((router, setup_token))
+}
+
+/// Makes a one-hour link that sets a new password, for an owner who can't get one by e-mail.
+/// Whoever can run this already controls the server, so it asks for nothing else.
+pub fn reset_link(cfg: &config::Config, username: &str) -> anyhow::Result<String> {
+    let path = cfg.data_dir.join("beranda.db");
+    anyhow::ensure!(path.exists(), "no database at {}", path.display());
+    let mut conn = rusqlite::Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(10))?;
+    db::migrate(&mut conn)?;
+    let user = models::user_id_by_login(&conn, username)?.ok_or_else(|| anyhow::anyhow!("no account is called {username}"))?;
+    let token = auth::new_token(&conn, user, "reset", auth::RESET_SECONDS)?;
+    Ok(format!("{}/admin/reset?token={token}", cfg.base_url))
+}
+
+/// Gives an account carried over from a single-owner database the address of its author page.
+fn name_author_pages(conn: &rusqlite::Connection) -> Result<(), error::AppError> {
+    let unnamed: Vec<(i64, String)> = conn
+        .prepare("SELECT id, name FROM users WHERE slug = ''")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, name) in unnamed {
+        let slug = auth::free_user_slug(conn, &name, id)?;
+        conn.execute("UPDATE users SET slug = ?1 WHERE id = ?2", rusqlite::params![slug, id])?;
+    }
+    Ok(())
 }
 
 /// Rebuilds every post's stored HTML after an upgrade changed what the renderer produces.

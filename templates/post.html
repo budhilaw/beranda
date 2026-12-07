@@ -3,7 +3,7 @@
 <article class="post">
   {% if draft %}<div class="banner draft-bar" role="status"><p>Draft preview. Only you can see this page until it's published.</p><a class="button" href="/admin/posts/{{ p.id }}">Back to the editor</a></div>{% endif %}
   <header class="post-head">
-    <p class="meta"><time datetime="{{ p.date_iso }}">{{ p.date }}</time> · {{ p.minutes }} min read</p>
+    <p class="meta">{% if c.site.bylines && !p.author_slug.is_empty() %}By <a rel="author" href="{{ p.author_url() }}">{{ p.author_name }}</a> · {% endif %}<time datetime="{{ p.date_iso }}">{{ p.date }}</time> · {{ p.minutes }} min read</p>
     <h1 class="display h2">{{ p.title }}</h1>
     {% if !p.summary.is_empty() %}<p class="lead">{{ p.summary }}</p>{% endif %}
   </header>
@@ -30,7 +30,7 @@
     <li class="comment" id="comment-{{ cm.id }}">
       <span class="avatar tone-{{ cm.tone() }}" aria-hidden="true">{{ cm.initial() }}</span>
       <div>
-        <p class="comment-by"><strong>{{ cm.author }}</strong> <time datetime="{{ cm.date_iso }}">{{ cm.date }}</time></p>
+        <p class="comment-by">{% if let Some(slug) = cm.author_slug %}<strong><a href="/author/{{ slug }}">{{ cm.author }}</a></strong> <span class="tag-author">Author</span>{% else %}<strong>{{ cm.author }}</strong>{% endif %} <time datetime="{{ cm.date_iso }}">{{ cm.date }}</time></p>
         {% for line in cm.paragraphs() %}<p>{{ line }}</p>{% endfor %}
       </div>
     </li>

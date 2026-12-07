@@ -2,7 +2,7 @@ use crate::{
     AppState,
     auth::{ClientIp, MaybeAdmin},
     error::AppError,
-    models::{self, Comment, GalleryItem, Hit, Media, Post},
+    models::{self, Author, Comment, GalleryItem, Hit, Media, Post},
     notify, turnstile, util,
     view::{self, Chrome},
 };
@@ -30,6 +30,9 @@ pub fn routes() -> Router<AppState> {
         .route("/about", get(about))
         .route("/search", get(search))
         .route("/tag/{slug}", get(tag))
+        .route("/author/{slug}", get(author))
+        .route("/llms.txt", get(llms))
+        .route("/llms-full.txt", get(llms_full))
         .route("/icon", get(icon))
         .route("/share.png", get(share_card))
         .route("/feed.xml", get(feed))
@@ -66,7 +69,34 @@ async fn home(State(app): State<AppState>) -> Result<Response, AppError> {
             Ok((models::published(c, "blog", 5, 0, offset)?, models::published(c, "work", 4, 0, offset)?, models::gallery(c, 8)?, counts))
         })
         .await?;
-    view::page(HomePage { c: Chrome::new(&app, "home", "", "/"), posts, work, photos, counts })
+    let site = app.site();
+    let c = Chrome::new(&app, "home", "", "/");
+    let mut person = c.publisher();
+    if !site.intro.is_empty() {
+        person["description"] = site.intro.clone().into();
+    }
+    if let Some(m) = &site.portrait {
+        person["image"] = c.absolute(&m.url()).into();
+    }
+    let same: Vec<&str> = site.links.iter().map(|l| l.url.as_str()).filter(|u| u.starts_with("http")).collect();
+    if !same.is_empty() {
+        person["sameAs"] = same.into();
+    }
+    let website = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": site.name,
+        "url": c.absolute("/"),
+        "description": site.description,
+        "inLanguage": site.lang,
+        "publisher": person,
+        "potentialAction": {
+            "@type": "SearchAction",
+            "target": { "@type": "EntryPoint", "urlTemplate": format!("{}/search?q={{search_term_string}}", app.cfg.base_url) },
+            "query-input": "required name=search_term_string",
+        },
+    });
+    view::page(HomePage { c: c.with_data(website), posts, work, photos, counts })
 }
 
 struct YearGroup {
@@ -107,7 +137,11 @@ async fn blog_index(State(app): State<AppState>, Query(q): Query<PageQuery>) -> 
             _ => groups.push(YearGroup { year, posts: vec![post] }),
         }
     }
-    let c = Chrome::new(&app, "blog", "Blog", "/blog").describe(&format!("Posts by {}.", app.site().name));
+    let at = |n: i64| if n <= 1 { "/blog".to_string() } else { format!("/blog?page={n}") };
+    let mut c =
+        Chrome::new(&app, "blog", "Blog", &at(page)).describe(&format!("Posts by {}.", app.site().name)).with_trail(&[("Blog", "/blog")]);
+    c.prev = (page > 1).then(|| c.absolute(&at(page - 1)));
+    c.next = (page < pages).then(|| c.absolute(&at(page + 1)));
     view::page(BlogIndex { c, groups, page, pages })
 }
 
@@ -147,14 +181,15 @@ async fn load_post(
     app: &AppState,
     kind: &'static str,
     slug: String,
-    owner: bool,
+    viewer: Option<crate::auth::User>,
 ) -> Result<(Post, Vec<Media>, Vec<Comment>, bool), AppError> {
     let offset = app.site().utc_offset;
     app.db
         .run(move |c| {
             let post = models::post_by_slug(c, kind, &slug, offset)?.ok_or(AppError::NotFound)?;
             let live = post.is_published() && post.published_at.is_some_and(|t| t <= util::now());
-            if !live && !owner {
+            // A draft shows only to the owner and to the author who wrote it.
+            if !live && !viewer.is_some_and(|v| v.owner || v.id == post.author_id) {
                 return Err(AppError::NotFound);
             }
             let media = models::post_media(c, post.id)?;
@@ -181,7 +216,7 @@ fn post_page(
     form.ts = util::now();
     form.sig = form_signature(app, p.id, form.ts);
     let accepting = app.site().comments_enabled && p.comments_open && !draft;
-    let c = Chrome::new(app, "blog", &p.title, &p.url()).describe(&p.summary).with_image(p.thumb.as_ref().map(Media::url));
+    let c = article_chrome(app, "blog", &p, comments.len(), draft);
     PostPage { c, p, media, comments, form, accepting, sent, draft, turnstile: turnstile::site_key(app) }
 }
 
@@ -191,6 +226,9 @@ async fn blog_post(
     Query(q): Query<PostQuery>,
     MaybeAdmin(owner): MaybeAdmin,
 ) -> Result<Response, AppError> {
+    if let Some(slug) = slug.strip_suffix(".md") {
+        return as_markdown(&app, "blog", slug.to_string()).await;
+    }
     let (p, media, comments, draft) = load_post(&app, "blog", slug, owner).await?;
     view::page(post_page(&app, p, media, comments, CommentForm::default(), q.sent.is_some(), draft))
 }
@@ -216,7 +254,7 @@ async fn add_comment(
     ClientIp(ip): ClientIp,
     Form(input): Form<CommentInput>,
 ) -> Result<Response, AppError> {
-    let (p, media, comments, draft) = load_post(&app, "blog", slug, false).await?;
+    let (p, media, comments, draft) = load_post(&app, "blog", slug, None).await?;
     let site = app.site();
     if !site.comments_enabled || !p.comments_open || draft {
         return Err(AppError::BadRequest("Comments are closed on this post.".into()));
@@ -292,7 +330,8 @@ struct WorkIndex {
 async fn work_index(State(app): State<AppState>) -> Result<Response, AppError> {
     let offset = app.site().utc_offset;
     let items = app.db.run(move |c| Ok(models::published(c, "work", 200, 0, offset)?)).await?;
-    let c = Chrome::new(&app, "work", "Work", "/work").describe(&format!("Projects by {}.", app.site().name));
+    let c =
+        Chrome::new(&app, "work", "Work", "/work").describe(&format!("Projects by {}.", app.site().name)).with_trail(&[("Work", "/work")]);
     view::page(WorkIndex { c, items })
 }
 
@@ -306,8 +345,11 @@ struct WorkPage {
 }
 
 async fn work_post(State(app): State<AppState>, Path(slug): Path<String>, MaybeAdmin(owner): MaybeAdmin) -> Result<Response, AppError> {
+    if let Some(slug) = slug.strip_suffix(".md") {
+        return as_markdown(&app, "work", slug.to_string()).await;
+    }
     let (p, media, _, draft) = load_post(&app, "work", slug, owner).await?;
-    let c = Chrome::new(&app, "work", &p.title, &p.url()).describe(&p.summary).with_image(p.thumb.as_ref().map(Media::url));
+    let c = article_chrome(&app, "work", &p, 0, draft);
     view::page(WorkPage { c, p, media, draft })
 }
 
@@ -323,7 +365,9 @@ async fn gallery(State(app): State<AppState>) -> Result<Response, AppError> {
     if items.is_empty() {
         return Err(AppError::NotFound);
     }
-    let c = Chrome::new(&app, "gallery", "Gallery", "/gallery").describe(&format!("Photos by {}.", app.site().name));
+    let c = Chrome::new(&app, "gallery", "Gallery", "/gallery")
+        .describe(&format!("Photos by {}.", app.site().name))
+        .with_trail(&[("Gallery", "/gallery")]);
     view::page(GalleryPage { c, items })
 }
 
@@ -337,7 +381,17 @@ async fn about(State(app): State<AppState>) -> Result<Response, AppError> {
     if !app.site().has_about() {
         return Err(AppError::NotFound);
     }
-    view::page(AboutPage { c: Chrome::new(&app, "about", "About", "/about") })
+    let site = app.site();
+    let mut c = Chrome::new(&app, "about", "About", "/about").with_trail(&[("About", "/about")]);
+    c.og_type = "profile";
+    let page = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": "AboutPage",
+        "url": c.absolute("/about"),
+        "name": format!("About {}", site.name),
+        "mainEntity": c.publisher(),
+    });
+    view::page(AboutPage { c: c.with_data(page) })
 }
 
 #[derive(Template)]
@@ -361,7 +415,8 @@ async fn search(State(app): State<AppState>, Query(input): Query<SearchQuery>) -
         Some(query) => app.db.run(move |c| Ok(models::search(c, &query, offset)?)).await?,
         None => Vec::new(),
     };
-    let c = Chrome::new(&app, "", "Search", "").describe(&format!("Search posts and projects by {}.", app.site().name));
+    let c =
+        Chrome::new(&app, "", "Search", "").describe(&format!("Search posts and projects by {}.", app.site().name)).hidden_from_search();
     view::page(SearchPage { c, q, hits })
 }
 
@@ -383,8 +438,190 @@ async fn tag(State(app): State<AppState>, Path(slug): Path<String>) -> Result<Re
             Ok((name, models::published_tagged(c, &wanted, offset)?))
         })
         .await?;
-    let c = Chrome::new(&app, "", &name, &format!("/tag/{slug}")).describe(&format!("Everything tagged {name}."));
+    let path = format!("/tag/{slug}");
+    let c =
+        Chrome::new(&app, "", &name, &path).describe(&format!("Everything tagged {name}.")).with_trail(&[(name.as_str(), path.as_str())]);
     view::page(TagPage { c, name, posts })
+}
+
+#[derive(Template)]
+#[template(path = "author.html")]
+struct AuthorPage {
+    c: Chrome,
+    a: Author,
+    posts: Vec<Post>,
+}
+
+async fn author(State(app): State<AppState>, Path(slug): Path<String>) -> Result<Response, AppError> {
+    let offset = app.site().utc_offset;
+    let (a, posts) = app
+        .db
+        .run(move |c| {
+            // An invited author who never signed in has no page yet.
+            let a = models::author_by_slug(c, &slug)?.filter(|a| a.joined).ok_or(AppError::NotFound)?;
+            let posts = models::published_by(c, a.id, offset)?;
+            Ok((a, posts))
+        })
+        .await?;
+    let about = a.bio_paragraphs().first().map_or_else(|| format!("Posts by {}.", a.name), |line| line.to_string());
+    let mut c = Chrome::new(&app, "", &a.name, &a.url())
+        .describe(&about)
+        .with_image(a.avatar.as_ref().map(Media::url))
+        .with_trail(&[(a.name.as_str(), a.url().as_str())]);
+    c.og_type = "profile";
+    let mut person = serde_json::json!({ "@type": "Person", "name": a.name, "url": c.absolute(&a.url()) });
+    if !a.bio.is_empty() {
+        person["description"] = a.bio.clone().into();
+    }
+    if let Some(m) = &a.avatar {
+        person["image"] = c.absolute(&m.url()).into();
+    }
+    let page = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": "ProfilePage",
+        "url": c.absolute(&a.url()),
+        "mainEntity": person,
+    });
+    view::page(AuthorPage { c: c.with_data(page), a, posts })
+}
+
+/// Page metadata for a post: preview tags, article times, the byline and structured data.
+fn article_chrome(app: &AppState, kind: &'static str, p: &Post, comments: usize, draft: bool) -> Chrome {
+    let site = app.site();
+    let (section, index) = if kind == "work" { ("Work", "/work") } else { ("Blog", "/blog") };
+    let mut c = Chrome::new(app, kind, &p.title, &p.url())
+        .describe(&p.summary)
+        .with_image(p.thumb.as_ref().map(Media::url))
+        .with_trail(&[(section, index), (p.title.as_str(), p.url().as_str())]);
+    if draft {
+        return c.hidden_from_search();
+    }
+    c.og_type = "article";
+    c.times = Some((p.date_iso.clone(), p.updated_iso()));
+    c.tags = p.tags.iter().map(|t| t.name.clone()).collect();
+    c.markdown = Some(format!("{}.md", p.url()));
+    let author = if p.author_slug.is_empty() {
+        c.publisher()
+    } else {
+        c.author = Some((p.author_name.clone(), c.absolute(&p.author_url())));
+        serde_json::json!({ "@type": "Person", "name": p.author_name, "url": c.absolute(&p.author_url()) })
+    };
+    let mut data = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": if kind == "work" { "CreativeWork" } else { "BlogPosting" },
+        "headline": p.title,
+        "url": c.absolute(&p.url()),
+        "mainEntityOfPage": c.absolute(&p.url()),
+        "datePublished": p.date_iso,
+        "dateModified": p.updated_iso(),
+        "inLanguage": site.lang,
+        "author": author,
+        "publisher": c.publisher(),
+    });
+    if !p.summary.is_empty() {
+        data["description"] = p.summary.clone().into();
+    }
+    if let Some(image) = &c.image {
+        data["image"] = image.clone().into();
+    }
+    if !c.tags.is_empty() {
+        data["keywords"] = c.tags.join(", ").into();
+    }
+    if kind == "blog" {
+        data["wordCount"] = p.body_md.split_whitespace().count().into();
+        data["commentCount"] = comments.into();
+    }
+    c.with_data(data)
+}
+
+fn markdown_reply(body: String, canonical: Option<String>) -> Response {
+    let mut res =
+        ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=600")], body).into_response();
+    // The HTML page is the one to index; this copy is for tools that read plain text.
+    res.headers_mut().insert("x-robots-tag", axum::http::HeaderValue::from_static("noindex"));
+    if let Some(link) = canonical.and_then(|url| axum::http::HeaderValue::from_str(&format!("<{url}>; rel=\"canonical\"")).ok()) {
+        res.headers_mut().insert(header::LINK, link);
+    }
+    res
+}
+
+fn post_markdown(base: &str, p: &Post) -> String {
+    let mut out = format!("# {}\n\n", p.title);
+    if !p.summary.is_empty() {
+        out.push_str(&format!("> {}\n\n", p.summary));
+    }
+    let by = if p.author_name.is_empty() { String::new() } else { format!("By {} · ", p.author_name) };
+    out.push_str(&format!("{by}{} · {base}{}\n\n", p.date, p.url()));
+    // Media addresses are written out in full so the text stands on its own.
+    out.push_str(&p.body_md.replace("](/media/", &format!("]({base}/media/")));
+    out.push('\n');
+    out
+}
+
+/// A published post as its Markdown source, at the post's address with `.md` on the end.
+async fn as_markdown(app: &AppState, kind: &'static str, slug: String) -> Result<Response, AppError> {
+    let (p, _, _, _) = load_post(app, kind, slug, None).await?;
+    let base = &app.cfg.base_url;
+    Ok(markdown_reply(post_markdown(base, &p), Some(format!("{base}{}", p.url()))))
+}
+
+/// A short map of the site for language models, in the llms.txt layout.
+async fn llms(State(app): State<AppState>) -> Result<Response, AppError> {
+    let (site, base, offset) = (app.site(), app.cfg.base_url.clone(), app.site().utc_offset);
+    let (posts, work) =
+        app.db.run(move |c| Ok((models::published(c, "blog", 100, 0, offset)?, models::published(c, "work", 100, 0, offset)?))).await?;
+    let mut out = format!("# {}\n\n", site.name);
+    let about = if site.description.is_empty() { &site.intro } else { &site.description };
+    if !about.is_empty() {
+        out.push_str(&format!("> {about}\n\n"));
+    }
+    let list = |title: &str, items: &[Post]| {
+        let mut part = String::new();
+        if !items.is_empty() {
+            part.push_str(&format!("## {title}\n\n"));
+            for p in items {
+                let note = if p.summary.is_empty() { String::new() } else { format!(": {}", p.summary) };
+                part.push_str(&format!("- [{}]({base}{}.md){note}\n", p.title, p.url()));
+            }
+            part.push('\n');
+        }
+        part
+    };
+    out.push_str(&list("Blog", &posts));
+    out.push_str(&list("Work", &work));
+    out.push_str("## Optional\n\n");
+    if site.has_about() {
+        out.push_str(&format!("- [About]({base}/about)\n"));
+    }
+    out.push_str(&format!("- [Every post in one file]({base}/llms-full.txt)\n- [RSS feed]({base}/feed.xml)\n"));
+    Ok(markdown_reply(out, None))
+}
+
+/// Every published post in one Markdown file, newest first, cut off near half a megabyte.
+async fn llms_full(State(app): State<AppState>) -> Result<Response, AppError> {
+    let (site, base, offset) = (app.site(), app.cfg.base_url.clone(), app.site().utc_offset);
+    let posts = app
+        .db
+        .run(move |c| {
+            let mut full = Vec::new();
+            for kind in ["blog", "work"] {
+                for p in models::published(c, kind, 100, 0, offset)? {
+                    full.extend(models::post_by_id(c, p.id, offset)?);
+                }
+            }
+            Ok(full)
+        })
+        .await?;
+    let mut out = format!("# {}\n\n", site.name);
+    for p in &posts {
+        if out.len() > 500_000 {
+            out.push_str(&format!("The rest is listed at {base}/llms.txt\n"));
+            break;
+        }
+        out.push_str(&post_markdown(&base, p));
+        out.push_str("\n---\n\n");
+    }
+    Ok(markdown_reply(out, None))
 }
 
 /// The browser-tab icon: the owner's image when one is set, otherwise the site's initial on a mint square.
@@ -417,11 +654,19 @@ async fn feed(State(app): State<AppState>) -> Result<Response, AppError> {
         .db
         .run(|c| {
             let mut stmt = c.prepare_cached(
-                "SELECT slug, title, summary, body_html, published_at FROM posts \
-                 WHERE kind = 'blog' AND status = 'published' AND published_at <= ?1 ORDER BY published_at DESC LIMIT 20",
+                "SELECT p.slug, p.title, p.summary, p.body_html, p.published_at, coalesce(u.name, '') FROM posts p \
+                 LEFT JOIN users u ON u.id = p.author_id \
+                 WHERE p.kind = 'blog' AND p.status = 'published' AND p.published_at <= ?1 ORDER BY p.published_at DESC LIMIT 20",
             )?;
             let rows = stmt.query_map([util::now()], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
@@ -429,20 +674,24 @@ async fn feed(State(app): State<AppState>) -> Result<Response, AppError> {
 
     let esc = util::xml_escape;
     let mut xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\">\n<channel>\n\
-         <title>{}</title>\n<link>{base}/blog</link>\n<description>{}</description>\n<language>{}</language>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n\
+         <title>{}</title>\n<link>{base}/blog</link>\n<atom:link href=\"{base}/feed.xml\" rel=\"self\" type=\"application/rss+xml\"/>\n\
+         <description>{}</description>\n<language>{}</language>\n",
         esc(&site.name),
         esc(&site.description),
         esc(&site.lang)
     );
-    for (slug, title, summary, html, ts) in rows {
+    for (slug, title, summary, html, ts, by) in rows {
+        let by = if by.is_empty() { site.name.clone() } else { by };
         // Relative media links mean nothing inside a feed reader.
         let html = html.replace("=\"/media/", &format!("=\"{base}/media/")).replace("]]>", "]]&gt;");
         xml.push_str(&format!(
             "<item>\n<title>{}</title>\n<link>{base}/blog/{slug}</link>\n<guid>{base}/blog/{slug}</guid>\n<pubDate>{}</pubDate>\n\
-             <description>{}</description>\n<content:encoded><![CDATA[{html}]]></content:encoded>\n</item>\n",
+             <dc:creator>{}</dc:creator>\n<description>{}</description>\n<content:encoded><![CDATA[{html}]]></content:encoded>\n</item>\n",
             esc(&title),
             util::rfc822(ts),
+            esc(&by),
             esc(&summary),
         ));
     }
@@ -453,16 +702,27 @@ async fn feed(State(app): State<AppState>) -> Result<Response, AppError> {
 
 async fn sitemap(State(app): State<AppState>) -> Result<Response, AppError> {
     let base = app.cfg.base_url.clone();
+    let bylines = app.site().bylines;
     let rows = app
         .db
-        .run(|c| {
+        .run(move |c| {
             let mut stmt = c.prepare_cached(
                 "SELECT kind, slug, updated_at FROM posts WHERE status = 'published' AND published_at <= ?1 ORDER BY published_at DESC",
             )?;
             let rows = stmt.query_map([util::now()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            let posts = rows.collect::<Result<Vec<_>, _>>()?;
+            let mut extra: Vec<String> = c
+                .prepare_cached(
+                    "SELECT DISTINCT '/tag/' || t.slug FROM post_tags t JOIN posts p ON p.id = t.post_id \
+                     WHERE p.status = 'published' AND p.published_at <= ?1 ORDER BY 1",
+                )?
+                .query_map([util::now()], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            extra.extend(models::authors(c)?.iter().filter(|a| a.joined && (a.posts > 0 || bylines)).map(Author::url));
+            Ok((posts, extra))
         })
         .await?;
+    let (rows, extra) = rows;
     let mut xml =
         String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     let mut fixed = vec!["/", "/blog", "/work"];
@@ -472,8 +732,8 @@ async fn sitemap(State(app): State<AppState>) -> Result<Response, AppError> {
     if app.site().has_about() {
         fixed.push("/about");
     }
-    for path in fixed {
-        xml.push_str(&format!("<url><loc>{base}{path}</loc></url>\n"));
+    for path in fixed.into_iter().map(str::to_string).chain(extra) {
+        xml.push_str(&format!("<url><loc>{base}{}</loc></url>\n", util::xml_escape(&path)));
     }
     for (kind, slug, updated) in rows {
         xml.push_str(&format!("<url><loc>{base}/{kind}/{slug}</loc><lastmod>{}</lastmod></url>\n", util::rfc3339(updated)));
@@ -483,5 +743,6 @@ async fn sitemap(State(app): State<AppState>) -> Result<Response, AppError> {
 }
 
 async fn robots(State(app): State<AppState>) -> impl IntoResponse {
-    format!("User-agent: *\nDisallow: /admin\n\nSitemap: {}/sitemap.xml\n", app.cfg.base_url)
+    // Every crawler is welcome, AI ones included; /llms.txt is the short map made for them.
+    format!("User-agent: *\nDisallow: /admin\nDisallow: /mcp\nDisallow: /search\n\nSitemap: {}/sitemap.xml\n", app.cfg.base_url)
 }

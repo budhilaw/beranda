@@ -22,10 +22,10 @@
   <nav class="rail-nav" aria-label="Admin">
     <a class="t-home" href="/admin"{% if c.section == "home" %} aria-current="page"{% endif %}>Overview</a>
     <a class="t-blog" href="/admin/posts?kind=blog"{% if c.section == "blog" %} aria-current="page"{% endif %}>Blog</a>
-    <a class="t-work" href="/admin/posts?kind=work"{% if c.section == "work" %} aria-current="page"{% endif %}>Work</a>
-    <a class="t-gallery" href="/admin/gallery"{% if c.section == "gallery" %} aria-current="page"{% endif %}>Gallery</a>
+{% if c.owner %}    <a class="t-work" href="/admin/posts?kind=work"{% if c.section == "work" %} aria-current="page"{% endif %}>Work</a>{% endif %}
+{% if c.owner %}    <a class="t-gallery" href="/admin/gallery"{% if c.section == "gallery" %} aria-current="page"{% endif %}>Gallery</a>{% endif %}
     <a class="t-media" href="/admin/media"{% if c.section == "media" %} aria-current="page"{% endif %}>Media</a>
-    <a class="t-comments" href="/admin/comments"{% if c.section == "comments" %} aria-current="page"{% endif %}>Comments{% if c.pending > 0 %} <span class="count">{{ c.pending }}<span class="visually-hidden"> waiting</span></span>{% endif %}</a>
+{% if c.owner %}    <a class="t-comments" href="/admin/comments"{% if c.section == "comments" %} aria-current="page"{% endif %}>Comments{% if c.pending > 0 %} <span class="count">{{ c.pending }}<span class="visually-hidden"> waiting</span></span>{% endif %}</a>{% endif %}
     <a class="t-settings" href="/admin/settings"{% if c.section == "settings" %} aria-current="page"{% endif %}>Settings</a>
   </nav>
   <div class="rail-end">
@@ -37,12 +37,12 @@
 <nav class="tabbar" aria-label="Admin">
   <a class="t-home" href="/admin"{% if c.section == "home" %} aria-current="page"{% endif %}>Home</a>
   <a class="t-blog" href="/admin/posts?kind=blog"{% if c.section == "blog" %} aria-current="page"{% endif %}>Blog</a>
-  <a class="t-work" href="/admin/posts?kind=work"{% if c.section == "work" %} aria-current="page"{% endif %}>Work</a>
-  <a class="t-comments" href="/admin/comments"{% if c.section == "comments" %} aria-current="page"{% endif %}>Inbox{% if c.pending > 0 %} <span class="count">{{ c.pending }}<span class="visually-hidden"> comments waiting</span></span>{% endif %}</a>
+{% if c.owner %}  <a class="t-work" href="/admin/posts?kind=work"{% if c.section == "work" %} aria-current="page"{% endif %}>Work</a>{% endif %}
+{% if c.owner %}  <a class="t-comments" href="/admin/comments"{% if c.section == "comments" %} aria-current="page"{% endif %}>Inbox{% if c.pending > 0 %} <span class="count">{{ c.pending }}<span class="visually-hidden"> comments waiting</span></span>{% endif %}</a>{% endif %}
   <details class="more"{% if c.section == "gallery" || c.section == "media" || c.section == "settings" %} data-current{% endif %}>
     <summary>More</summary>
     <div class="more-sheet">
-      <a class="t-gallery" href="/admin/gallery"{% if c.section == "gallery" %} aria-current="page"{% endif %}>Gallery</a>
+  {% if c.owner %}    <a class="t-gallery" href="/admin/gallery"{% if c.section == "gallery" %} aria-current="page"{% endif %}>Gallery</a>{% endif %}
       <a class="t-media" href="/admin/media"{% if c.section == "media" %} aria-current="page"{% endif %}>Media</a>
       <a class="t-settings" href="/admin/settings"{% if c.section == "settings" %} aria-current="page"{% endif %}>Settings</a>
       <div class="more-end">

@@ -997,3 +997,73 @@ main {
     height: 104px;
   }
 }
+
+.foot-note a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.foot-note a:hover {
+  color: var(--fg);
+}
+
+/* The arch from the comment avatars, at the size of a portrait. */
+.author-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 20px 32px;
+}
+.author-head > div {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.author-head .lead {
+  margin-top: 12px;
+  max-width: 40rem;
+}
+.author-photo {
+  flex: none;
+  width: clamp(96px, 22vw, 160px);
+  height: clamp(96px, 22vw, 160px);
+  border-radius: 999px 999px 12px 12px;
+  object-fit: cover;
+  background: var(--mint);
+}
+.author-initial {
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: clamp(2.5rem, 8vw, 4.5rem);
+  line-height: 1;
+}
+.comment-by a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tag-author {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--mint);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.post-head .meta a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.author-posts > h2 {
+  margin: 0 0 28px;
+}
+.author-posts .entry:last-child {
+  margin-bottom: 32px;
+}

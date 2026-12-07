@@ -20,7 +20,7 @@
     {% for p in group.posts %}
     <li class="entry">
       <div class="entry-text">
-        <p class="meta"><time datetime="{{ p.date_iso }}">{{ p.date }}</time></p>
+        <p class="meta"><time datetime="{{ p.date_iso }}">{{ p.date }}</time>{% if c.site.bylines && !p.author_name.is_empty() %} · {{ p.author_name }}{% endif %}</p>
         <h3 class="display h3"><a href="{{ p.url() }}">{{ p.title }}</a></h3>
         {% if !p.summary.is_empty() %}<p>{{ p.summary }}</p>{% endif %}
       </div>

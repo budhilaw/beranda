@@ -10,7 +10,17 @@
 <meta property="og:site_name" content="{{ c.site.name }}">
 {% if !c.description.is_empty() %}<meta property="og:description" content="{{ c.description }}">{% endif %}
 {% if !c.path.is_empty() %}<meta property="og:url" content="{{ c.base_url }}{{ c.path }}">{% endif %}
-<meta property="og:type" content="website">
+<meta property="og:type" content="{{ c.og_type }}">
+<meta property="og:locale" content="{{ c.site.lang }}">
+{% if c.noindex %}<meta name="robots" content="noindex, follow">{% else %}<meta name="robots" content="max-image-preview:large, max-snippet:-1">{% endif %}
+{% if let Some((name, url)) = c.author %}<meta name="author" content="{{ name }}">
+<meta property="article:author" content="{{ url }}">{% endif %}
+{% if let Some((published, changed)) = c.times %}<meta property="article:published_time" content="{{ published }}">
+<meta property="article:modified_time" content="{{ changed }}">{% endif %}
+{% for tag in c.tags %}<meta property="article:tag" content="{{ tag }}">
+{% endfor %}{% if let Some(url) = c.prev %}<link rel="prev" href="{{ url }}">{% endif %}
+{% if let Some(url) = c.next %}<link rel="next" href="{{ url }}">{% endif %}
+{% if let Some(url) = c.markdown %}<link rel="alternate" type="text/markdown" href="{{ url }}">{% endif %}
 {% if let Some(image) = c.image %}<meta property="og:image" content="{{ image }}">
 <meta name="twitter:card" content="summary_large_image">{% endif %}
 <meta name="color-scheme" content="light dark">
@@ -22,6 +32,9 @@
 <link rel="stylesheet" href="{{ c.assets }}/site.css">
 <script src="{{ c.assets }}/theme.js"></script>
 <script src="{{ c.assets }}/site.js" defer></script>
+{% if !c.ga.is_empty() %}<script src="{{ c.assets }}/analytics.js" data-id="{{ c.ga }}" defer></script>{% endif %}
+{% for data in c.json_ld %}<script type="application/ld+json">{{ data|safe }}</script>
+{% endfor %}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -44,7 +57,7 @@
     <li><a href="/search">Search</a></li>
     <li><a href="/feed.xml">RSS feed</a></li>
   </ul>
-  <p class="foot-note">© {{ c.year }} {{ c.site.name }}</p>
+  <p class="foot-note">{{ c.footer_html|safe }}</p>
 </footer>
 </body>
 </html>

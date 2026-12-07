@@ -2,6 +2,7 @@
   <div class="mod-body">
     <p class="mod-by"><strong>{{ cm.author }}</strong>{% if !cm.email.is_empty() %} · <a href="mailto:{{ cm.email }}">{{ cm.email }}</a>{% endif %} · <time datetime="{{ cm.date_iso }}">{{ cm.date }}</time></p>
     {% for line in cm.paragraphs() %}<p>{{ line }}</p>{% endfor %}
+    {% if let Some(slug) = cm.author_slug %}<p class="hint warn-note">This e-mail belongs to an author's account. Once approved, the name links to <a href="/author/{{ slug }}">their page</a>, so check it really is them.</p>{% endif %}
     <p class="hint">On <a href="/blog/{{ cm.post_slug }}">{{ cm.post_title }}</a> · sender {{ cm.ip_hash }}</p>
   </div>
   <form class="mod-actions" method="post" action="/admin/comments/{{ cm.id }}">

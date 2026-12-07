@@ -13,6 +13,8 @@ pub struct Comment {
     pub date_iso: String,
     pub post_title: String,
     pub post_slug: String,
+    /// The author page of the account this comment's e-mail belongs to, if any.
+    pub author_slug: Option<String>,
 }
 
 impl Comment {
@@ -42,10 +44,12 @@ fn comment_from_row(row: &Row, offset: i64) -> rusqlite::Result<Comment> {
         date_iso: util::rfc3339(ts),
         post_title: row.get(7)?,
         post_slug: row.get(8)?,
+        author_slug: row.get(9)?,
     })
 }
 
-const COMMENT_SELECT: &str = "SELECT c.id, c.author, c.email, c.body, c.status, c.ip_hash, c.created_at, p.title, p.slug \
+const COMMENT_SELECT: &str = "SELECT c.id, c.author, c.email, c.body, c.status, c.ip_hash, c.created_at, p.title, p.slug, \
+     (SELECT u.slug FROM users u WHERE c.email <> '' AND u.email = c.email AND u.slug <> '' LIMIT 1) \
      FROM comments c JOIN posts p ON p.id = c.post_id";
 
 pub fn approved_comments(conn: &Connection, post_id: i64, offset: i64) -> rusqlite::Result<Vec<Comment>> {

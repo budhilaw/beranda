@@ -24,6 +24,12 @@ fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("healthcheck") => return healthcheck(cfg.addr),
         Some("backup") => return backup(&cfg),
+        Some("reset-password") => {
+            let username = std::env::args().nth(2).ok_or_else(|| anyhow::anyhow!("usage: beranda reset-password <username>"))?;
+            let link = beranda::reset_link(&cfg, &username)?;
+            println!("Open this link within one hour to choose a new password for {username}:\n  {link}");
+            return Ok(());
+        }
         Some("migrate-media") => {
             let moved = beranda::migrate_media(&cfg)?;
             println!("Moved {moved} file{} to the bucket.", if moved == 1 { "" } else { "s" });
@@ -31,7 +37,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some(other) => {
             anyhow::bail!(
-                "unknown command “{other}”. Run without arguments to serve, or with “healthcheck”, “backup <folder>” or “migrate-media”."
+                "unknown command “{other}”. Run without arguments to serve, or with “healthcheck”, “backup <folder>”, “migrate-media” or “reset-password <username>”."
             )
         }
         None => {}

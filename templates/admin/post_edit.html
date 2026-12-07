@@ -102,14 +102,15 @@
       <div class="field">
         <label for="p-when">Publish date</label>
         <input class="input" id="p-when" name="published_at" type="datetime-local" value="{{ published_local }}" data-icons="{{ c.assets }}/icons.svg">
-        <p class="hint">Site time (UTC{{ offset_label }}). Empty means the moment you publish. A future time schedules it.</p>
+        <p class="hint">Site time (UTC{{ offset_label }}). Empty means the moment you publish.</p>
+        <p class="hint" data-schedule-note role="status">{% if p.is_scheduled() %}Scheduled. It goes live on its own at that time; nothing else to do.{% else %}To schedule, pick a time in the future and press Publish. It goes live on its own.{% endif %}</p>
       </div>
       <div class="actions">
         {% if p.is_published() %}
         <button class="button" name="action" value="save">Save changes</button>
         <button class="button quiet" name="action" value="unpublish">Unpublish</button>
         {% else %}
-        <button class="button" name="action" value="publish">Publish</button>
+        <button class="button" name="action" value="publish" data-publish>Publish</button>
         <button class="button quiet" name="action" value="save">Save draft</button>
         {% endif %}
       </div>

@@ -6,8 +6,10 @@ use crate::util;
 use r2d2_sqlite::rusqlite::{self, Connection, OptionalExtension, Row, params};
 
 const POST_COLS: &str = "p.id, p.kind, p.slug, p.title, p.summary, p.status, p.published_at, p.role, p.client, p.year, p.link, \
-     p.comments_open, p.updated_at, (SELECT group_concat(t.name, char(31) ORDER BY t.name) FROM post_tags t WHERE t.post_id = p.id)";
-const POST_WIDTH: usize = 14;
+     p.comments_open, p.updated_at, (SELECT group_concat(t.name, char(31) ORDER BY t.name) FROM post_tags t WHERE t.post_id = p.id), \
+     p.author_id, coalesce(u.name, ''), coalesce(u.slug, '')";
+const POST_WIDTH: usize = 17;
+const POST_FROM: &str = "posts p LEFT JOIN users u ON u.id = p.author_id LEFT JOIN media m ON m.id = p.thumb_id";
 const LIVE: &str = "p.status = 'published' AND p.published_at <= ?1";
 
 #[derive(Clone)]
@@ -47,6 +49,9 @@ pub struct Post {
     pub comments_open: bool,
     pub updated_at: i64,
     pub tags: Vec<Tag>,
+    pub author_id: i64,
+    pub author_name: String,
+    pub author_slug: String,
     pub thumb: Option<Media>,
     pub date: String,
     pub date_iso: String,
@@ -74,6 +79,9 @@ impl Post {
             tags: tags
                 .map(|t| t.split('\u{1f}').map(|name| Tag { slug: util::slugify(name), name: name.to_string() }).collect())
                 .unwrap_or_default(),
+            author_id: row.get(14)?,
+            author_name: row.get(15)?,
+            author_slug: row.get(16)?,
             body_md: if with_body { row.get(POST_WIDTH)? } else { String::new() },
             body_html: if with_body { row.get(POST_WIDTH + 1)? } else { String::new() },
             thumb: Media::from_row(row, media_at)?,
@@ -101,6 +109,14 @@ impl Post {
 
     pub fn url(&self) -> String {
         format!("/{}/{}", self.kind, self.slug)
+    }
+
+    pub fn author_url(&self) -> String {
+        format!("/author/{}", self.author_slug)
+    }
+
+    pub fn updated_iso(&self) -> String {
+        util::rfc3339(self.updated_at.max(self.published_at.unwrap_or(0)))
     }
 
     pub fn is_scheduled(&self) -> bool {
@@ -137,7 +153,7 @@ pub fn kind_label(kind: &str) -> &'static str {
 }
 
 fn listing(conn: &Connection, tail: &str, args: &[&dyn rusqlite::ToSql], offset: i64) -> rusqlite::Result<Vec<Post>> {
-    let sql = format!("SELECT {POST_COLS}, {MEDIA_COLS} FROM posts p LEFT JOIN media m ON m.id = p.thumb_id {tail}");
+    let sql = format!("SELECT {POST_COLS}, {MEDIA_COLS} FROM {POST_FROM} {tail}");
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(args, |r| Post::from_row(r, false))?;
     rows.map(|p| p.map(|p| p.dated(offset))).collect()
@@ -160,19 +176,31 @@ pub fn published_tagged(conn: &Connection, tag: &str, offset: i64) -> rusqlite::
     listing(conn, &tail, params![util::now(), tag], offset)
 }
 
-pub fn all_posts(conn: &Connection, kind: &str, offset: i64) -> rusqlite::Result<Vec<Post>> {
-    let tail = "WHERE p.kind = ?1 ORDER BY p.status = 'published', coalesce(p.published_at, p.updated_at) DESC, p.id DESC";
-    listing(conn, tail, params![kind], offset)
+pub fn published_by(conn: &Connection, author: i64, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = format!("WHERE {LIVE} AND p.author_id = ?2 ORDER BY p.published_at DESC, p.id DESC LIMIT 200");
+    listing(conn, &tail, params![util::now(), author], offset)
 }
 
-pub fn drafts(conn: &Connection, offset: i64) -> rusqlite::Result<Vec<Post>> {
-    listing(conn, "WHERE p.status = 'draft' ORDER BY p.updated_at DESC LIMIT 8", params![], offset)
+/// Every post of one kind for the admin list. `only` narrows it to one author's own.
+pub fn all_posts(conn: &Connection, kind: &str, only: Option<i64>, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = "WHERE p.kind = ?1 AND (?2 IS NULL OR p.author_id = ?2) \
+                ORDER BY p.status = 'published', coalesce(p.published_at, p.updated_at) DESC, p.id DESC";
+    listing(conn, tail, params![kind, only], offset)
+}
+
+pub fn drafts(conn: &Connection, only: Option<i64>, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = "WHERE p.status = 'draft' AND (?1 IS NULL OR p.author_id = ?1) ORDER BY p.updated_at DESC LIMIT 8";
+    listing(conn, tail, params![only], offset)
+}
+
+/// Posts set to go live later, soonest first.
+pub fn scheduled(conn: &Connection, only: Option<i64>, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = "WHERE p.status = 'published' AND p.published_at > ?1 AND (?2 IS NULL OR p.author_id = ?2) ORDER BY p.published_at LIMIT 8";
+    listing(conn, tail, params![util::now(), only], offset)
 }
 
 fn one(conn: &Connection, filter: &str, args: &[&dyn rusqlite::ToSql], offset: i64) -> rusqlite::Result<Option<Post>> {
-    let sql = format!(
-        "SELECT {POST_COLS}, p.body_md, p.body_html, {MEDIA_COLS} FROM posts p LEFT JOIN media m ON m.id = p.thumb_id WHERE {filter}"
-    );
+    let sql = format!("SELECT {POST_COLS}, p.body_md, p.body_html, {MEDIA_COLS} FROM {POST_FROM} WHERE {filter}");
     let post = conn.prepare_cached(&sql)?.query_row(args, |r| Post::from_row(r, true)).optional()?;
     Ok(post.map(|p| p.dated(offset)))
 }
@@ -235,7 +263,8 @@ pub fn fts_query(input: &str) -> Option<String> {
 pub fn search(conn: &Connection, query: &str, offset: i64) -> rusqlite::Result<Vec<Hit>> {
     let sql = format!(
         "SELECT {POST_COLS}, {MEDIA_COLS}, snippet(posts_fts, -1, char(2), char(3), ' … ', 26) \
-         FROM posts_fts JOIN posts p ON p.id = posts_fts.rowid LEFT JOIN media m ON m.id = p.thumb_id \
+         FROM posts_fts JOIN posts p ON p.id = posts_fts.rowid LEFT JOIN users u ON u.id = p.author_id \
+         LEFT JOIN media m ON m.id = p.thumb_id \
          WHERE posts_fts MATCH ?2 AND {LIVE} ORDER BY rank LIMIT 30"
     );
     let mut stmt = conn.prepare_cached(&sql)?;

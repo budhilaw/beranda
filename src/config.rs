@@ -26,7 +26,7 @@ pub struct Storage {
     pub backup_bucket: Option<String>,
 }
 
-/// Where alert e-mails go out through. The password sits in the URL, so it comes from the environment and never the database.
+/// A mail server set in the environment. It wins over the one on the Settings page.
 pub struct Mail {
     pub smtp_url: String,
     pub from: String,

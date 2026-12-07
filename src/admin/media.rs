@@ -1,7 +1,7 @@
 use super::{Chrome, Notice, chrome};
 use crate::{
     AppState,
-    auth::{self, Actor, Admin},
+    auth::{self, Actor, Admin, Owner},
     error::AppError,
     media,
     models::{self, Media},
@@ -38,10 +38,10 @@ struct MediaPage {
     limit_label: String,
 }
 
-async fn media_page(_: Admin, State(app): State<AppState>, Query(q): Query<Notice>) -> Result<Response, AppError> {
+async fn media_page(Admin(who): Admin, State(app): State<AppState>, Query(q): Query<Notice>) -> Result<Response, AppError> {
     let items = app.db.run(|c| Ok(models::media_library(c, 500)?)).await?;
     let limit_label = util::human_bytes(app.cfg.max_upload_bytes as i64);
-    view::page(MediaPage { c: chrome(&app, "media", q.n.as_deref()).await?, items, limit_label })
+    view::page(MediaPage { c: chrome(&app, &who, "media", q.n.as_deref()).await?, items, limit_label })
 }
 
 #[derive(Serialize)]
@@ -119,7 +119,7 @@ struct AltInput {
 }
 
 async fn update_media(
-    _: Admin,
+    _: Owner,
     State(app): State<AppState>,
     Path(id): Path<i64>,
     Form(input): Form<AltInput>,
@@ -138,7 +138,7 @@ async fn update_media(
     Ok(Redirect::to("/admin/media?n=saved").into_response())
 }
 
-async fn delete_media(Admin(who): Admin, State(app): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
+async fn delete_media(Owner(who): Owner, State(app): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
     let gone = app
         .db
         .run(move |c| {

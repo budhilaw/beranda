@@ -65,3 +65,38 @@ impl From<anyhow::Error> for AppError {
         AppError::Internal(e)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(err: AppError) -> (StatusCode, ErrorNote) {
+        let res = err.into_response();
+        (res.status(), res.extensions().get::<ErrorNote>().cloned().expect("every error carries a note for the page"))
+    }
+
+    #[test]
+    fn each_error_has_a_status_and_words_for_the_visitor() {
+        assert_eq!(note(AppError::NotFound).0, StatusCode::NOT_FOUND);
+        assert_eq!(note(AppError::Forbidden).0, StatusCode::FORBIDDEN);
+        assert_eq!(note(AppError::TooMany).0, StatusCode::TOO_MANY_REQUESTS);
+        let (status, said) = note(AppError::BadRequest("Pick a file first.".into()));
+        assert_eq!((status, said.detail.as_str()), (StatusCode::BAD_REQUEST, "Pick a file first."));
+    }
+
+    #[test]
+    fn what_went_wrong_inside_never_reaches_the_page() {
+        let causes: [AppError; 4] = [
+            rusqlite::Error::InvalidQuery.into(),
+            std::io::Error::other("disk at /srv/secret is full").into(),
+            askama::Error::Custom("template broke".into()).into(),
+            anyhow::anyhow!("token abc123 rejected").into(),
+        ];
+        for cause in causes {
+            let (status, said) = note(cause);
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(said.title, "Something broke");
+            assert!(!said.detail.contains("secret") && !said.detail.contains("abc123"));
+        }
+    }
+}

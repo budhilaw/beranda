@@ -1,0 +1,26 @@
+{% extends "admin/base.html" %}
+{% block title %}Forgot password{% endblock %}
+{% block content %}
+<section class="gate">
+  <h1 class="display h2">Forgot your password?</h1>
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  {% if sent %}
+  <p class="notice" role="status">If that account exists and has an e-mail address, a link is on its way. It works for one hour.</p>
+  <p class="hint">Nothing after a few minutes? Check the spam folder, then ask the site's owner for a sign-in link.</p>
+  {% else if mail_ready %}
+  <p>Type your username or e-mail address. A link to choose a new password goes to the address saved on your account.</p>
+  <form method="post" action="/admin/forgot" class="stack">
+    <div class="field">
+      <label for="f-user">Username or e-mail</label>
+      <input class="input" id="f-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    </div>
+    {% if let Some(key) = turnstile %}{% include "_turnstile.html" %}{% endif %}
+    <button class="button" type="submit">Send the link</button>
+  </form>
+  {% else %}
+  <p>This site can't send e-mail yet, so a link can't be sent.</p>
+  <p>Authors: ask the site's owner for a sign-in link. Owner: run <code>beranda reset-password your-username</code> on the server, and open the link it prints.</p>
+  {% endif %}
+  <p><a href="/admin/login">Back to sign in</a></p>
+</section>
+{% endblock %}

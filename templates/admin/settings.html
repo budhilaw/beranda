@@ -3,16 +3,8 @@
 {% block content %}
 <h1 class="display page-title">Settings</h1>
 <nav class="subnav" aria-label="Settings">
-  <a href="/admin/settings?tab=home"{% if tab == "home" %} aria-current="page"{% endif %}>Home page</a>
-  <a href="/admin/settings?tab=about"{% if tab == "about" %} aria-current="page"{% endif %}>About</a>
-  <a href="/admin/settings?tab=links"{% if tab == "links" %} aria-current="page"{% endif %}>Links</a>
-  <a href="/admin/settings?tab=site"{% if tab == "site" %} aria-current="page"{% endif %}>Site</a>
-  <a href="/admin/settings?tab=icons"{% if tab == "icons" %} aria-current="page"{% endif %}>Icons</a>
-  <a href="/admin/settings?tab=security"{% if tab == "security" %} aria-current="page"{% endif %}>Security</a>
-  <a href="/admin/settings?tab=devices"{% if tab == "devices" %} aria-current="page"{% endif %}>Devices</a>
-  <a href="/admin/settings?tab=activity"{% if tab == "activity" %} aria-current="page"{% endif %}>Activity</a>
-  <a href="/admin/settings?tab=backup"{% if tab == "backup" %} aria-current="page"{% endif %}>Backup</a>
-  <a href="/admin/settings?tab=keys"{% if tab == "keys" %} aria-current="page"{% endif %}>API keys</a>
+  {% for t in self.tabs() %}<a href="/admin/settings?tab={{ t.0 }}"{% if tab == t.0 %} aria-current="page"{% endif %}>{{ t.1 }}</a>
+  {% endfor %}
 </nav>
 {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
 
@@ -116,6 +108,16 @@
       </div>
     </div>
     <label class="check"><input type="checkbox" name="comments_enabled" value="1"{% if s.comments_enabled %} checked{% endif %}> Accept comments on blog posts</label>
+    <div class="field">
+      <label for="s-footer">Footer line</label>
+      <input class="input" id="s-footer" name="footer" value="{{ s.footer }}" maxlength="300" placeholder="{{ footer_default }}">
+      <p class="hint">The last line of every page. <code>{year}</code> and <code>{name}</code> fill themselves in, and <code>[label](https://address)</code> makes a link. Empty shows the line in grey above.</p>
+    </div>
+    <div class="field">
+      <label for="s-ga">Google Analytics measurement ID <span class="optional">(optional)</span></label>
+      <input class="input" id="s-ga" name="ga_id" value="{{ s.ga_id }}" maxlength="24" placeholder="G-XXXXXXXXXX" autocapitalize="characters" spellcheck="false">
+      <p class="hint">Found in Google Analytics under Admin, Data streams. With an ID here, public pages load Google's script; the admin never does. Visitors whose browser sends Do Not Track or Global Privacy Control are skipped. Empty turns analytics off.</p>
+    </div>
   <div class="savebar"><button class="button" type="submit">Save site details</button></div>
 </form>
 {% endif %}
@@ -155,6 +157,198 @@
   <div class="savebar"><button class="button" type="submit">Save icons</button></div>
 </form>
 {% endif %}
+{% if tab == "profile" %}
+<form class="panel pane" method="post" action="/admin/profile">
+  <div class="pane-head">
+    <h2 class="panel-title">Profile</h2>
+    <p class="hint">{% if me.joined %}Your name, photo and bio show on <a href="{{ me.url() }}">your author page</a>{% if s.bylines %} and next to your posts{% endif %}.{% endif %}</p>
+  </div>
+  {% if let Some(e) = profile_error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  <div class="pane-split">
+    <div class="pane-col">
+      <div class="field">
+        <label for="p-name">Name</label>
+        <input class="input" id="p-name" name="name" value="{{ me.name }}" required maxlength="80" autocomplete="name">
+      </div>
+      <div class="field">
+        <label for="p-bio">Bio <span class="optional">(optional)</span></label>
+        <textarea class="input" id="p-bio" name="bio" rows="4" maxlength="600">{{ me.bio }}</textarea>
+        <p class="hint">A few lines about you, shown at the top of your author page.</p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="p-user">Username</label>
+          <input class="input" id="p-user" name="username" value="{{ me.username }}" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="p-email">E-mail</label>
+          <input class="input" id="p-email" name="email" type="email" value="{{ me.email }}" maxlength="120" autocomplete="email">
+        </div>
+      </div>
+      <p class="hint">The e-mail is never shown on the site. Password reset links go to it, you can sign in with it, and a comment sent with it links your name to your author page.</p>
+      <div class="field">
+        <label for="p-current">Current password <span class="optional">(only to change the username or e-mail)</span></label>
+        <input class="input" id="p-current" name="current" type="password" autocomplete="current-password">
+      </div>
+    </div>
+    <div class="pane-col">
+      <div class="field" data-thumb>
+        <span class="label">Photo</span>
+        <input type="hidden" name="avatar_id" value="{% if let Some(m) = me.avatar %}{{ m.id }}{% endif %}" data-thumb-id>
+        <div class="thumb-slot" data-thumb-preview>
+          {% if let Some(m) = me.avatar %}<img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">{% else %}<p class="hint">No photo. Your author page shows your initial instead.</p>{% endif %}
+        </div>
+        <div class="actions">
+          <button class="button quiet" type="button" data-thumb-choose>Choose image</button>
+          <button class="button quiet" type="button" data-thumb-clear{% if me.avatar.is_none() %} hidden{% endif %}>Remove</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="savebar"><button class="button" type="submit">Save profile</button></div>
+</form>
+{% endif %}
+
+{% if tab == "authors" %}
+{% if let Some((name, link, mailed)) = invite.fresh %}
+<section class="panel pane" aria-labelledby="link-h">
+  <h2 class="panel-title" id="link-h">Sign-in link for {{ name }}</h2>
+  <p class="notice" role="status">{% if mailed %}This link is on its way to them by e-mail. It's also here in case the e-mail doesn't arrive.{% else %}Send this link to them yourself. It isn't shown again.{% endif %}</p>
+  <p><code class="secret" data-copy-source>{{ link }}</code></p>
+  <p class="hint">Whoever opens it chooses the account's password, so send it somewhere private. Making a new link cancels this one.</p>
+</section>
+{% endif %}
+<section class="panel pane" aria-labelledby="authors-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="authors-h">Authors</h2>
+    <p class="hint">Authors write and publish their own blog posts and upload media. They can't open Work, Gallery, Comments, or any setting but their own profile and sign-in.</p>
+  </div>
+  <table class="grid">
+    <thead>
+      <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Published</th><th scope="col">Sign-in</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+    </thead>
+    <tbody>
+      {% for a in authors %}
+      <tr>
+        <th scope="row"><strong>{{ a.name }}</strong><span class="hint">{{ a.username }}{% if !a.email.is_empty() %} · {{ a.email }}{% endif %}</span></th>
+        <td data-label="Role">{{ a.role_label() }}</td>
+        <td data-label="Published">{% if a.joined %}<a href="{{ a.url() }}">{{ a.posts }} post{% if a.posts != 1 %}s{% endif %}</a>{% else %}{{ a.posts }}{% endif %}</td>
+        <td data-label="Sign-in">{% if !a.joined %}<span class="chip status-scheduled">Invited</span>{% else if a.two_step %}Password and code{% else %}Password only{% endif %}</td>
+        <td class="grid-act">
+          {% if !a.owner %}
+          <form method="post" action="/admin/authors/{{ a.id }}/link">
+            <button class="button quiet" type="submit">{% if a.joined %}Reset link{% else %}New invite link{% endif %}<span class="visually-hidden"> for {{ a.name }}</span></button>
+          </form>
+          <form method="post" action="/admin/authors/{{ a.id }}/remove">
+            <button class="button danger" type="submit" data-confirm="Remove {{ a.name }}? Their posts stay on the site under your name.">Remove<span class="visually-hidden"> {{ a.name }}</span></button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+<form class="panel pane" method="post" action="/admin/authors">
+  <div class="pane-head">
+    <h2 class="panel-title">Add an author</h2>
+    <p class="hint">They get a link that works for seven days and choose their own password with it.{% if !mail_ready %} There's no mail server yet, so you'll hand the link over yourself.{% endif %}</p>
+  </div>
+  {% if let Some(e) = invite.error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  <div class="field-pair">
+    <div class="field">
+      <label for="a-name">Name</label>
+      <input class="input" id="a-name" name="name" value="{{ invite.name }}" required maxlength="80">
+    </div>
+    <div class="field">
+      <label for="a-user">Username</label>
+      <input class="input" id="a-user" name="username" value="{{ invite.username }}" required maxlength="40" autocapitalize="none" spellcheck="false">
+    </div>
+  </div>
+  <div class="field">
+    <label for="a-email">E-mail <span class="optional">(optional)</span></label>
+    <input class="input" id="a-email" name="email" type="email" value="{{ invite.email }}" maxlength="120">
+    <p class="hint">{% if mail_ready %}The invitation is sent here.{% else %}Used for password resets once a mail server is set.{% endif %}</p>
+  </div>
+  <div class="savebar"><button class="button" type="submit">Add author</button></div>
+</form>
+{% endif %}
+
+{% if tab == "mail" %}
+{% if mail_from_env %}
+<section class="panel pane">
+  <div class="pane-head">
+    <h2 class="panel-title">Mail server</h2>
+    <p class="hint">Set on the server through <code>BERANDA_SMTP_URL</code> and <code>BERANDA_MAIL_FROM</code>, so there's nothing to fill in here. Remove those two to use this page instead.</p>
+  </div>
+</section>
+{% else %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="mail">
+  <div class="pane-head">
+    <h2 class="panel-title">Mail server</h2>
+    <p class="hint">Used for sign-in alerts, password reset links and author invitations. Any SMTP account works: your mail provider's, or a sending service.</p>
+  </div>
+  <div class="pane-split">
+    <div class="pane-col">
+      <div class="field">
+        <label for="m-host">Server</label>
+        <input class="input" id="m-host" name="smtp_host" value="{{ s.smtp.host }}" maxlength="253" placeholder="smtp.example.com" autocapitalize="none" spellcheck="false">
+        <p class="hint">Empty turns e-mail off and forgets the password.</p>
+      </div>
+      <div class="field-pair">
+        <fieldset class="field">
+          <legend class="label">Encryption</legend>
+          <div class="choices">
+            <label class="check"><input type="radio" name="smtp_security" value="tls"{% if s.smtp.security != "starttls" %} checked{% endif %}> TLS, usually port 465</label>
+            <label class="check"><input type="radio" name="smtp_security" value="starttls"{% if s.smtp.security == "starttls" %} checked{% endif %}> STARTTLS, usually port 587</label>
+          </div>
+        </fieldset>
+        <div class="field">
+          <label for="m-port">Port</label>
+          <input class="input" id="m-port" name="smtp_port" type="number" inputmode="numeric" min="1" max="65535" value="{{ s.smtp.port }}">
+        </div>
+      </div>
+      <p class="hint">There's no unencrypted choice: the password would cross the network in the clear.</p>
+    </div>
+    <div class="pane-col">
+      <div class="field">
+        <label for="m-user">Username</label>
+        <input class="input" id="m-user" name="smtp_user" value="{{ s.smtp.username }}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="m-pass">Password</label>
+        <input class="input" id="m-pass" name="smtp_pass" type="password" maxlength="400" autocomplete="new-password">
+        <p class="hint">{% if s.smtp.password.is_empty() %}Not saved yet.{% else %}One is saved. Leave this empty to keep it.{% endif %} It's stored in the site's database, so it's also in every backup.</p>
+      </div>
+      <div class="field">
+        <label for="m-from">From address</label>
+        <input class="input" id="m-from" name="smtp_from" value="{{ s.smtp.from }}" maxlength="200" placeholder="site@example.com" autocapitalize="none" spellcheck="false">
+      </div>
+    </div>
+  </div>
+  <div class="savebar"><button class="button" type="submit">Save mail server</button></div>
+</form>
+{% endif %}
+<section class="panel pane" aria-labelledby="mailtest-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="mailtest-h">Test it</h2>
+    {% if let Some(to) = mail_to %}
+    <p class="hint">Sends one message to {{ to }}, the address alerts go to.</p>
+    {% else if mail_ready %}
+    <p class="hint">Alerts need somewhere to go. Add your e-mail address under <a href="/admin/settings?tab=links">Links</a>, then test from here.</p>
+    {% else %}
+    <p class="hint">Save a mail server first.</p>
+    {% endif %}
+  </div>
+  {% if mail_to.is_some() %}
+  <form method="post" action="/admin/mail/test">
+    <button class="button quiet" type="submit">Send a test e-mail</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if tab == "security" %}
 <div class="pane-pair">
 <form class="panel pane" method="post" action="/admin/password">
@@ -174,7 +368,7 @@
         <input class="input" id="pw-confirm" name="confirm" type="password" autocomplete="new-password" minlength="10" required>
       </div>
     </div>
-    <p class="hint">Changing it signs out every other device and revokes every API key.</p>
+    <p class="hint">Changing it signs out every other device{% if me.owner %} and revokes every API key{% endif %}.</p>
     <div class="savebar"><button class="button" type="submit">Change password</button></div>
 </form>
 
@@ -233,9 +427,9 @@
       {% if let Some(to) = mail_to %}
       <dd>On. Every sign-in and every block is sent to {{ to }}.</dd>
       {% else if mail_ready %}
-      <dd>Not sending yet. Add your e-mail address under Links, or set <code>BERANDA_MAIL_TO</code>.</dd>
+      <dd>Not sending yet. {% if me.owner %}Add your e-mail address under <a href="/admin/settings?tab=links">Links</a>.{% else %}The owner hasn't set an address for them.{% endif %}</dd>
       {% else %}
-      <dd>Off. Set <code>BERANDA_SMTP_URL</code> and <code>BERANDA_MAIL_FROM</code> on the server to turn them on.</dd>
+      <dd>Off. {% if me.owner %}Add a mail server under <a href="/admin/settings?tab=mail">E-mail</a> to turn them on.{% else %}The owner hasn't set up a mail server.{% endif %}</dd>
       {% endif %}
     </div>
     <div>
@@ -247,11 +441,6 @@
       {% endif %}
     </div>
   </dl>
-  {% if mail_to.is_some() %}
-  <form method="post" action="/admin/mail/test">
-    <button class="button quiet" type="submit">Send a test e-mail</button>
-  </form>
-  {% endif %}
 </section>
 </div>
 {% endif %}
@@ -285,7 +474,9 @@
         {% if let Some(st) = remote.status %}
         <div>
           <dt>Last backup</dt>
-          {% if let Some(last) = st.last %}
+          {% if backup_busy %}
+          <dd data-backup-running role="status">Running now. This line changes when it's done.</dd>
+          {% else if let Some(last) = st.last %}
           <dd>{% if !st.ok %}<span class="chip status-scheduled">Failed</span> {% endif %}{{ last }}<span class="hint">{{ st.note }}</span></dd>
           {% else %}
           <dd>None yet.</dd>
@@ -315,7 +506,7 @@
   </div>
   <div class="savebar">
     <button class="button" type="submit">Save schedule</button>
-    <button class="button quiet" type="submit" formaction="/admin/backup/run" formnovalidate>Back up now</button>
+    <button class="button quiet" type="submit" formaction="/admin/backup/run" formnovalidate{% if backup_busy %} disabled{% endif %}>Back up now</button>
   </div>
 </form>
 {% else %}
@@ -547,7 +738,7 @@
       <tr>
         <td data-label="When"><time datetime="{{ a.when_iso }}">{{ a.when }}</time></td>
         <th scope="row">{% if a.warn %}<span class="chip status-scheduled">Check this</span> {% endif %}{{ a.what }}{% if !a.detail.is_empty() %}<span class="hint">{{ a.detail }}</span>{% endif %}</th>
-        <td data-label="Device">{{ a.device }}</td>
+        <td data-label="Device">{{ a.device }}{% if !a.who.is_empty() && s.bylines %}<span class="hint">{{ a.who }}</span>{% endif %}</td>
         <td data-label="Address">{{ a.ip }}</td>
       </tr>
       {% endfor %}

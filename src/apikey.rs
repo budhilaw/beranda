@@ -44,7 +44,7 @@ impl Key {
     }
 
     pub fn actor(&self, ip: IpAddr) -> Actor {
-        Actor { ip, device: format!("API key: {}", self.name) }
+        Actor::api(ip, format!("API key: {}", self.name))
     }
 }
 
@@ -133,7 +133,7 @@ async fn wrong_key(app: &AppState, ip: IpAddr) {
     auth::log_event("key_refused", ip, "");
     if tries == WRONG_TRIES {
         auth::log_event("key_locked", ip, "");
-        let who = Actor { ip, device: "API".into() };
+        let who = Actor::unsigned(ip, "API".into());
         let _ = auth::record(app, &who, "key_locked", "Ten wrong keys, blocked for 15 minutes").await;
         mail::keys_blocked(app, ip);
     }

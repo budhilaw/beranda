@@ -10,6 +10,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_wib.sql"),
     include_str!("../migrations/005_storage.sql"),
     include_str!("../migrations/006_api_keys.sql"),
+    include_str!("../migrations/007_authors.sql"),
 ];
 
 #[derive(Clone)]
@@ -48,7 +49,7 @@ impl Db {
     }
 }
 
-fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
+pub(crate) fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     let done: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(done as usize) {
         let tx = conn.transaction()?;

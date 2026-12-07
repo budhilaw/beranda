@@ -245,6 +245,34 @@
     });
   });
 
+  // The publish button says what it will do: a future date means the post waits.
+  var whenInput = document.getElementById("p-when");
+  var publishButton = document.querySelector("[data-publish]");
+  if (whenInput && publishButton) {
+    var relabel = function () {
+      var at = whenInput.value ? new Date(whenInput.value).getTime() : 0;
+      publishButton.textContent = at > Date.now() + 60000 ? "Schedule" : "Publish";
+    };
+    whenInput.addEventListener("input", relabel);
+    whenInput.addEventListener("change", relabel);
+    relabel();
+  }
+
+  // While a backup runs, ask every three seconds and reload once it has finished.
+  if (document.querySelector("[data-backup-running]")) {
+    var poll = window.setInterval(function () {
+      fetch("/admin/backup/status", { headers: { Accept: "application/json" }, credentials: "same-origin" })
+        .then(function (res) { return res.ok ? res.json() : { busy: true }; })
+        .then(function (state) {
+          if (!state.busy) {
+            window.clearInterval(poll);
+            window.location.assign("/admin/settings?tab=backup");
+          }
+        })
+        .catch(function () {});
+    }, 3000);
+  }
+
   // A calendar that opens inside the form in place of the browser's own date picker.
   // The original field stays in the form as the value that is submitted.
   document.querySelectorAll('input[type="datetime-local"]').forEach(function (input) {
@@ -290,6 +318,7 @@
         : "The moment you publish";
       hour.value = value ? pad(value.h) : "";
       minute.value = value ? pad(value.min) : "";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
     function draw(focusDay) {

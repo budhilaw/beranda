@@ -1,3 +1,4 @@
+mod account;
 mod comments;
 pub(crate) mod gallery;
 mod media;
@@ -7,7 +8,7 @@ mod settings;
 
 use crate::{
     AppState,
-    auth::Admin,
+    auth::{Actor, Admin},
     error::AppError,
     models::{self, Comment, Post},
     view,
@@ -27,6 +28,7 @@ pub fn routes(upload_limit: usize) -> Router<AppState> {
     Router::new()
         .route("/admin", get(dashboard))
         .merge(session::routes())
+        .merge(account::routes())
         .merge(posts::routes())
         .merge(media::routes())
         .merge(gallery::routes())
@@ -44,6 +46,8 @@ struct Chrome {
     pending: i64,
     notice: Option<&'static str>,
     video_uploads: bool,
+    /// False for an author, who gets a shorter menu.
+    owner: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -62,17 +66,20 @@ fn notice_text(code: Option<&str>) -> Option<&'static str> {
         "rejected" => "Comment rejected. Readers won't see it.",
         "backed_up" => "Backup finished. It's in the bucket now.",
         "mail_sent" => "Test e-mail sent. Check the inbox, and the spam folder if it isn't there.",
-        "password" => "Password changed. Other devices have been signed out and API keys revoked.",
+        "password" => "Password changed. Other devices have been signed out.",
         "key_revoked" => "Key revoked. It stopped working just now.",
         "revoked" => "Signed out on the other devices.",
         "revoked-one" => "Signed out on that device.",
         "twostep_off" => "Two-step sign-in is off. Your password is all that's needed now.",
+        "backup_started" => "Backup started. This page shows the result when it's done.",
+        "backup_running" => "A backup is already going. This page shows the result when it's done.",
+        "author_removed" => "Author removed. Their posts are now under your name.",
         _ => return None,
     })
 }
 
-async fn chrome(app: &AppState, section: &'static str, notice: Option<&str>) -> Result<Chrome, AppError> {
-    let pending = app.db.run(|c| Ok(models::comment_counts(c)?.pending)).await?;
+async fn chrome(app: &AppState, who: &Actor, section: &'static str, notice: Option<&str>) -> Result<Chrome, AppError> {
+    let pending = if who.owner { app.db.run(|c| Ok(models::comment_counts(c)?.pending)).await? } else { 0 };
     Ok(Chrome {
         assets: app.assets.base.clone(),
         site_name: app.site().name.clone(),
@@ -81,6 +88,7 @@ async fn chrome(app: &AppState, section: &'static str, notice: Option<&str>) -> 
         pending,
         notice: notice_text(notice),
         video_uploads: app.cfg.video_uploads,
+        owner: who.owner,
     })
 }
 
@@ -93,11 +101,12 @@ fn bare_chrome(app: &AppState) -> Chrome {
         pending: 0,
         notice: None,
         video_uploads: app.cfg.video_uploads,
+        owner: false,
     }
 }
 
 async fn has_owner(app: &AppState) -> Result<bool, AppError> {
-    app.db.run(|c| Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM admin)", [], |r| r.get(0))?)).await
+    app.db.run(|c| Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM users)", [], |r| r.get(0))?)).await
 }
 
 fn parse_ids(csv: &str) -> Vec<i64> {
@@ -116,17 +125,20 @@ struct Dashboard {
     c: Chrome,
     waiting: Vec<Comment>,
     drafts: Vec<Post>,
+    scheduled: Vec<Post>,
     empty_site: bool,
 }
 
-async fn dashboard(_: Admin, State(app): State<AppState>, Query(q): Query<Notice>) -> Result<Response, AppError> {
+async fn dashboard(Admin(who): Admin, State(app): State<AppState>, Query(q): Query<Notice>) -> Result<Response, AppError> {
     let offset = app.site().utc_offset;
-    let (waiting, drafts, empty_site) = app
+    let (owner, only) = (who.owner, who.only_own());
+    let (waiting, drafts, scheduled, empty_site) = app
         .db
         .run(move |c| {
             let any: bool = c.query_row("SELECT EXISTS (SELECT 1 FROM posts) OR EXISTS (SELECT 1 FROM gallery)", [], |r| r.get(0))?;
-            Ok((models::comments_with_status(c, "pending", 30, offset)?, models::drafts(c, offset)?, !any))
+            let waiting = if owner { models::comments_with_status(c, "pending", 30, offset)? } else { Vec::new() };
+            Ok((waiting, models::drafts(c, only, offset)?, models::scheduled(c, only, offset)?, !any && owner))
         })
         .await?;
-    view::page(Dashboard { c: chrome(&app, "home", q.n.as_deref()).await?, waiting, drafts, empty_site })
+    view::page(Dashboard { c: chrome(&app, &who, "home", q.n.as_deref()).await?, waiting, drafts, scheduled, empty_site })
 }
