@@ -181,7 +181,8 @@ async fn refuse_if_locked(app: &AppState, who: &Actor) -> Result<(), AppError> {
 /// Counts a wrong try. The one that uses up the allowance also e-mails the owner.
 async fn wrong_try(app: &AppState, who: &Actor, username: &str, detail: &str) -> Result<(), AppError> {
     let tries = app.limiter.record("login", who.ip, WINDOW);
-    auth::log_event("login_failed", who.ip, &format!("username={username:?}"));
+    // What was typed stays out of the server log: people paste passwords into the wrong box.
+    auth::log_event("login_failed", who.ip, "");
     auth::record(app, who, "login_failed", detail).await?;
     if tries == TRIES {
         auth::log_event("login_locked", who.ip, "");

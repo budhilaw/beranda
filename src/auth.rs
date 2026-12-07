@@ -371,6 +371,7 @@ fn client_ip(app: &AppState, headers: &HeaderMap, extensions: &Extensions) -> Ip
 /// One line per security event on stderr. Anything a visitor typed goes through `{:?}`,
 /// so it can't forge extra lines.
 pub fn log_event(event: &str, ip: IpAddr, detail: &str) {
+    let detail: String = detail.chars().filter(|c| !c.is_control()).collect();
     eprintln!("{} security event={event} ip={ip} {detail}", util::rfc3339(util::now()));
 }
 

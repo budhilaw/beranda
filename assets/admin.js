@@ -567,7 +567,7 @@
       if (!href || !label.trim()) return label;
       if (/[\s()]/.test(href)) href = "<" + href + ">";
       var title = node.getAttribute("title");
-      return "[" + label + "](" + href + (title ? ' "' + title.replace(/"/g, '\\"') + '"' : "") + ")";
+      return "[" + label + "](" + href + (title ? ' "' + title.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"' : "") + ")";
     }
     if (tag === "IMG") {
       var src = node.getAttribute("src") || "";
@@ -616,10 +616,15 @@
       .join(loose ? "\n\n" : "\n");
   }
 
+  // A pipe that already has a backslash of its own is left alone.
+  function escapePipe(run) {
+    return run.length % 2 ? run.slice(0, -1) + "\\|" : run;
+  }
+
   function tableOf(node) {
     var rows = Array.prototype.map.call(node.querySelectorAll("tr"), function (tr) {
       return Array.prototype.map.call(tr.children, function (cell) {
-        return inlineOf(cell).replace(/\\\n/g, " ").replace(/\|/g, "\\|").trim() || " ";
+        return inlineOf(cell).replace(/\\\n/g, " ").replace(/\\*\|/g, escapePipe).trim() || " ";
       });
     });
     if (!rows.length) return "";
