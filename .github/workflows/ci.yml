@@ -44,10 +44,27 @@ jobs:
           docker logs beranda
           exit 1
 
-  # Runs only for main, after both jobs above pass. The image is signed with the
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component llvm-tools-preview && rustup default stable
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --locked --version 0.9.4
+      - name: Measure
+        run: |
+          cargo llvm-cov --locked --summary-only | tee coverage.txt
+          { echo '### Test coverage'; echo '```'; grep -E '^(Filename|-+$|TOTAL)' coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # Runs only for main, after the jobs above pass. The image is signed with the
   # workflow's own identity, which is what a server checks before it runs it.
   publish:
-    needs: [check, image]
+    needs: [check, image, coverage]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
