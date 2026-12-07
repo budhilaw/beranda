@@ -10,3 +10,5 @@ tests/
 .github/
 scripts/
 .private/
+deploy/
+docs/

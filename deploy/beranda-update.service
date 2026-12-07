@@ -1,0 +1,14 @@
+[Unit]
+Description=Move beranda to the newest signed image
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/beranda-update
+# cosign keeps its trust root cache under HOME.
+Environment=HOME=/var/lib/beranda-update
+StateDirectory=beranda-update
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true

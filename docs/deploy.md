@@ -80,3 +80,33 @@ it from the host's cron:
 
 A backup on the same disk doesn't survive that disk. Copy the folder somewhere
 else as well.
+
+## Automatic deploys
+
+Every push to `main` that passes the checks is built, pushed to
+`ghcr.io/<owner>/beranda` and signed by the workflow. The server fetches it by
+itself, so GitHub holds no key, address or password for the server, and nothing
+has to be opened to the internet for it.
+
+On the server, `deploy/beranda-update` runs from a timer every two minutes. It:
+
+1. pulls the image and reads its digest,
+2. checks with [cosign](https://github.com/sigstore/cosign) that the image was
+   signed by this repository's `ci.yml` on `main`, and stops if not,
+3. writes the digest to `compose.override.yaml` and restarts the site,
+4. goes back to the previous image if the new one is not healthy in a minute,
+   and does not try that image again.
+
+To set it up, install Docker and cosign, then:
+
+```sh
+install -m 755 deploy/beranda-update /usr/local/bin/
+install -m 644 deploy/beranda-update.conf /etc/          # then edit it
+install -m 644 deploy/beranda-update.service deploy/beranda-update.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now beranda-update.timer
+```
+
+`journalctl -u beranda-update` shows each change. The package on ghcr.io must
+be public, or the server needs `docker login` with a token that can read it.
+Anyone who can push to `main` can deploy, so protect that branch.

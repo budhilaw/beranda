@@ -1,0 +1,49 @@
+#!/bin/sh
+# Moves the site to the newest image published from main, if its signature checks out.
+# Run by beranda-update.timer. Settings come from /etc/beranda-update.conf.
+set -eu
+
+. /etc/beranda-update.conf
+cd "$DIR"
+
+docker pull -q "$IMAGE:main" >/dev/null
+new=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:main")
+case "$new" in "$IMAGE"@sha256:*) ;; *) echo "unexpected image reference: $new" >&2; exit 1 ;; esac
+
+now=$(sed -n 's/^ *image: *//p' compose.override.yaml 2>/dev/null || true)
+[ "$new" = "$now" ] && exit 0
+if [ "$new" = "$(cat .rejected 2>/dev/null || true)" ]; then exit 0; fi
+
+# Only an image built by this repository's workflow on main carries this identity.
+cosign verify \
+  --certificate-identity "https://github.com/$REPO/.github/workflows/ci.yml@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "$new" >/dev/null
+
+run() {
+  printf 'services:\n  beranda:\n    image: %s\n' "$1" > compose.override.yaml
+  docker compose up -d --quiet-pull
+}
+
+healthy() {
+  i=0
+  while [ "$i" -lt 30 ]; do
+    id=$(docker compose ps -q beranda)
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)" = healthy ] && return 0
+    i=$((i + 1))
+    sleep 2
+  done
+  return 1
+}
+
+run "$new"
+if healthy; then
+  echo "now running $new"
+  docker image prune -f >/dev/null
+  exit 0
+fi
+
+echo "$new did not become healthy; going back" >&2
+echo "$new" > .rejected
+if [ -n "$now" ]; then run "$now"; else rm -f compose.override.yaml; docker compose up -d; fi
+exit 1
