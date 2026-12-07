@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="intro{% if let Some(m) = c.site.portrait %} has-portrait{% if m.is_cutout() %} cutout{% endif %}{% endif %}">
+  <div class="intro-text">
+    {% if c.site.headline.is_empty() %}
+    <h1 class="display intro-line">{{ c.site.name }}</h1>
+    {% else %}
+    <h1 class="display intro-line">{{ c.site.headline }}</h1>
+    {% endif %}
+    {% if !c.site.intro.is_empty() %}<p class="lead">{{ c.site.intro }}</p>{% endif %}
+    {% if c.site.has_about() || !c.site.links.is_empty() %}
+    <ul class="intro-links">
+      {% if c.site.has_about() %}<li class="intro-about"><a class="button" href="/about">More about me</a></li>{% endif %}
+      {% for link in c.site.links %}
+      <li><a class="social" href="{{ link.url }}" rel="me noopener" aria-label="{{ link.label }}" title="{{ link.label }}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#{{ link.icon() }}"></use></svg></a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% if let Some(m) = c.site.portrait %}
+  <div class="portrait">
+    <img src="{{ m.url() }}" srcset="{{ m.srcset() }}" sizes="(max-width: 760px) 70vw, 420px" alt="{{ m.alt }}" width="{{ m.width }}" height="{{ m.height }}" fetchpriority="high">
+  </div>
+  {% endif %}
+  {% if counts.posts + counts.work + counts.photos > 0 %}
+  <nav class="tally" aria-label="What's here">
+    {% if counts.posts > 0 %}
+    <a href="/blog"><span class="display tally-count">{{ counts.posts }}</span><span class="tally-label">{% if counts.posts == 1 %}post{% else %}posts{% endif %} to read</span></a>
+    {% endif %}
+    {% if counts.work > 0 %}
+    <a href="/work"><span class="display tally-count">{{ counts.work }}</span><span class="tally-label">{% if counts.work == 1 %}project{% else %}projects{% endif %} to look at</span></a>
+    {% endif %}
+    {% if counts.photos > 0 %}
+    <a href="/gallery"><span class="display tally-count">{{ counts.photos }}</span><span class="tally-label">{% if counts.photos == 1 %}photo{% else %}photos{% endif %} in the gallery</span></a>
+    {% endif %}
+  </nav>
+  {% endif %}
+</section>
+
+{% if !posts.is_empty() %}
+<section class="block" aria-labelledby="writing-h">
+  <div class="block-head">
+    <h2 class="display h2" id="writing-h">Writing</h2>
+    <a href="/blog">All posts</a>
+  </div>
+  <ol class="notes">
+    {% for p in posts %}
+    <li>
+      <time class="meta" datetime="{{ p.date_iso }}">{{ p.date }}</time>
+      <div class="notes-text">
+        <h3 class="display h3"><a href="{{ p.url() }}">{{ p.title }}</a></h3>
+        {% if !p.summary.is_empty() %}<p class="notes-sum">{{ p.summary }}</p>{% endif %}
+      </div>
+      {% if let Some(m) = p.thumb %}
+      <img class="notes-pic" src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if !work.is_empty() %}
+<section class="block" aria-labelledby="work-h">
+  <div class="block-head">
+    <h2 class="display h2" id="work-h">Work</h2>
+    <a href="/work">All projects</a>
+  </div>
+  <ul class="works">
+    {% for p in work %}
+    <li class="piece">
+      <a href="{{ p.url() }}">
+        <span class="piece-frame tone-{{ p.tone() }}">
+          {% if let Some(m) = p.thumb %}
+          <img src="{{ m.thumb_url() }}" alt="{{ m.alt }}" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+          {% else %}
+          <span class="piece-blank display" aria-hidden="true">{{ p.title }}</span>
+          {% endif %}
+        </span>
+        <span class="piece-title display h3">{{ p.title }}</span>
+      </a>
+      {% if !p.work_meta().is_empty() %}<p class="meta">{{ p.work_meta() }}</p>{% endif %}
+      {% if !p.summary.is_empty() %}<p class="piece-sum">{{ p.summary }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if !photos.is_empty() %}
+<section class="block" aria-labelledby="gallery-h">
+  <div class="block-head">
+    <h2 class="display h2" id="gallery-h">Photos</h2>
+    <a href="/gallery">All photos</a>
+  </div>
+  <ul class="strip">
+    {% for item in photos %}
+    <li>
+      <a href="/gallery#photo-{{ item.id }}" aria-label="{{ item.label() }}">
+        <img src="{{ item.media.thumb_url() }}" alt="{{ item.media.alt }}" width="{{ item.media.thumb_width() }}" height="{{ item.media.thumb_height() }}" loading="lazy" decoding="async">
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if posts.is_empty() && work.is_empty() && photos.is_empty() %}
+<section class="block">
+  <p class="empty">Nothing is published here yet. Posts, projects and photos will show up on this page as they go live.</p>
+</section>
+{% endif %}
+
+{% if !c.site.email.is_empty() %}
+<section class="hello tone-mint" aria-labelledby="hello-h">
+  <h2 class="display h2" id="hello-h">Come say hello.</h2>
+  <p>Questions, corrections and work enquiries all reach the same inbox.</p>
+  <a class="button" href="mailto:{{ c.site.email }}">Write to me</a>
+</section>
+{% endif %}
+{% endblock %}

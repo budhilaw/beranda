@@ -1,0 +1,47 @@
+[package]
+name = "beranda"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A personal website in one binary: blog, portfolio, gallery, comments and an admin"
+license = "MIT"
+repository = "https://github.com/budhilaw/beranda"
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+askama = "0.16.1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "form", "query", "multipart", "json", "matched-path"] }
+getrandom = "0.4.3"
+hyper = { version = "1.13.0", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio", "service", "server-graceful"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "rustls", "ring", "webpki-roots"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+qrcode = { version = "0.15.0", default-features = false }
+r2d2 = "0.8.10"
+r2d2_sqlite = { version = "0.38.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha1 = { version = "0.11.0", default-features = false }
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "macros", "net", "fs", "signal", "io-util", "sync", "time"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+tower-http = { version = "0.7.1", default-features = false, features = ["fs", "compression-gzip", "compression-br", "set-header", "limit", "timeout"] }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+webp = { version = "0.3.1", default-features = false }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Image decoding and hashing are unusable unoptimised; keep dev builds quick everywhere else.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,15 @@
+<dialog class="picker" id="picker" aria-labelledby="picker-h">
+  <div class="picker-head">
+    <h2 class="panel-title" id="picker-h">Choose from your media</h2>
+    <button class="button quiet" type="button" data-picker-close>Close</button>
+  </div>
+  <div class="picker-upload">
+    <label for="picker-file">Upload new files</label>
+    <input id="picker-file" type="file" multiple accept="image/jpeg,image/png,image/webp{% if c.video_uploads %},video/mp4,video/webm{% endif %}">
+    <p class="hint" data-picker-status role="status" aria-live="polite"></p>
+  </div>
+  <ul class="picker-grid" data-picker-grid></ul>
+  <div class="picker-foot">
+    <button class="button" type="button" data-picker-done>Use selected</button>
+  </div>
+</dialog>

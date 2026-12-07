@@ -1,0 +1,33 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ label }}{% endblock %}
+{% block content %}
+<header class="slab on-pastel">
+  <h1 class="display slab-title">{{ label }}</h1>
+  <p class="slab-lead">{% if posts.is_empty() %}Nothing here yet.{% else %}{{ posts.len() }} in all, newest first.{% endif %}</p>
+  <a class="button" href="/admin/posts/new?kind={{ kind }}">{% if kind == "work" %}Add a project{% else %}Write a post{% endif %}</a>
+</header>
+
+{% if posts.is_empty() %}
+<p class="empty">
+  {% if kind == "work" %}No projects yet. Add one and it will show on the Work page once you publish it.
+  {% else %}No posts yet. Write one and it will show on the Blog page once you publish it.{% endif %}
+</p>
+{% else %}
+<ul class="list">
+  {% for p in posts %}
+  <li>
+    {% if let Some(m) = p.thumb %}
+    <img class="list-thumb" src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy">
+    {% else %}
+    <span class="list-thumb tone-{{ p.tone() }}" aria-hidden="true"></span>
+    {% endif %}
+    <div class="list-main">
+      <a class="list-title" href="/admin/posts/{{ p.id }}">{{ p.title }}</a>
+      <span class="hint"><span class="status status-{{ p.status_label()|lower }}">{{ p.status_label() }}</span> <span>{{ p.date }}</span></span>
+    </div>
+    <a class="list-go" href="{{ p.url() }}">{% if p.is_published() && !p.is_scheduled() %}View{% else %}Preview{% endif %}</a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

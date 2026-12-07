@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<article class="post work">
+  {% if draft %}<div class="banner draft-bar" role="status"><p>Draft preview. Only you can see this page until it's published.</p><a class="button" href="/admin/posts/{{ p.id }}">Back to the editor</a></div>{% endif %}
+  <header class="post-head">
+    <h1 class="display h1">{{ p.title }}</h1>
+    {% if !p.summary.is_empty() %}<p class="lead">{{ p.summary }}</p>{% endif %}
+  </header>
+  {% if !p.year.is_empty() || !p.role.is_empty() || !p.client.is_empty() || !p.link.is_empty() %}
+  <dl class="facts tone-{{ p.tone() }}">
+    {% if !p.year.is_empty() %}<div><dt>Year</dt><dd>{{ p.year }}</dd></div>{% endif %}
+    {% if !p.role.is_empty() %}<div><dt>Role</dt><dd>{{ p.role }}</dd></div>{% endif %}
+    {% if !p.client.is_empty() %}<div><dt>Client</dt><dd>{{ p.client }}</dd></div>{% endif %}
+    {% if !p.link.is_empty() %}<div><dt>Link</dt><dd><a href="{{ p.link }}" rel="noopener">Visit the project</a></dd></div>{% endif %}
+  </dl>
+  {% endif %}
+  {% if let Some(m) = p.thumb %}
+  <img class="post-cover" src="{{ m.url() }}" srcset="{{ m.srcset() }}" sizes="(min-width: 78em) 75em, 100vw" alt="{{ m.alt }}" width="{{ m.width }}" height="{{ m.height }}" fetchpriority="high">
+  {% endif %}
+  <div class="prose">{{ p.body_html|safe }}</div>
+  {% include "_media.html" %}
+  {% include "_tags.html" %}
+  <p class="back"><a href="/work">All work</a></p>
+</article>
+{% endblock %}

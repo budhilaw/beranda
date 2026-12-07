@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head">
+  <h1 class="display h1">Blog</h1>
+  <form class="search-form" action="/search" role="search">
+    <label class="visually-hidden" for="q">Search posts and projects</label>
+    <input class="input" id="q" name="q" type="search" placeholder="Search posts and projects" maxlength="100">
+    <button class="button quiet" type="submit">Search</button>
+  </form>
+</header>
+
+{% if groups.is_empty() %}
+<p class="empty">No posts yet. When the first one is published it will be listed here.</p>
+{% endif %}
+
+{% for group in groups %}
+<section class="year" aria-labelledby="y{{ group.year }}">
+  <h2 class="display year-mark" id="y{{ group.year }}">{{ group.year }}</h2>
+  <ul class="entries">
+    {% for p in group.posts %}
+    <li class="entry">
+      <div class="entry-text">
+        <p class="meta"><time datetime="{{ p.date_iso }}">{{ p.date }}</time></p>
+        <h3 class="display h3"><a href="{{ p.url() }}">{{ p.title }}</a></h3>
+        {% if !p.summary.is_empty() %}<p>{{ p.summary }}</p>{% endif %}
+      </div>
+      {% if let Some(m) = p.thumb %}
+      <a class="entry-image" href="{{ p.url() }}" tabindex="-1" aria-hidden="true">
+        <img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+      </a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a class="button quiet" href="/blog?page={{ page - 1 }}" rel="prev">Newer posts</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="button quiet" href="/blog?page={{ page + 1 }}" rel="next">Older posts</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

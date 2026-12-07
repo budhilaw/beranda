@@ -1,0 +1,4 @@
+CREATE TABLE trash (
+  file       TEXT PRIMARY KEY,
+  deleted_at INTEGER NOT NULL
+) WITHOUT ROWID;

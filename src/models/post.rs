@@ -1,0 +1,267 @@
+use super::{
+    TONES,
+    media::{MEDIA_COLS, MEDIA_WIDTH, Media},
+};
+use crate::util;
+use r2d2_sqlite::rusqlite::{self, Connection, OptionalExtension, Row, params};
+
+const POST_COLS: &str = "p.id, p.kind, p.slug, p.title, p.summary, p.status, p.published_at, p.role, p.client, p.year, p.link, \
+     p.comments_open, p.updated_at, (SELECT group_concat(t.name, char(31) ORDER BY t.name) FROM post_tags t WHERE t.post_id = p.id)";
+const POST_WIDTH: usize = 14;
+const LIVE: &str = "p.status = 'published' AND p.published_at <= ?1";
+
+#[derive(Clone)]
+pub struct Tag {
+    pub name: String,
+    pub slug: String,
+}
+
+/// Tags as typed, comma separated. Duplicates and blanks are dropped; at most 12 are kept.
+pub fn parse_tags(input: &str) -> Vec<Tag> {
+    let mut tags: Vec<Tag> = Vec::new();
+    for name in input.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let name: String = name.chars().take(40).collect();
+        let slug = util::slugify(&name);
+        if !tags.iter().any(|t| t.slug == slug) && tags.len() < 12 {
+            tags.push(Tag { name, slug });
+        }
+    }
+    tags
+}
+
+#[derive(Clone)]
+pub struct Post {
+    pub id: i64,
+    pub kind: String,
+    pub slug: String,
+    pub title: String,
+    pub summary: String,
+    pub body_md: String,
+    pub body_html: String,
+    pub status: String,
+    pub published_at: Option<i64>,
+    pub role: String,
+    pub client: String,
+    pub year: String,
+    pub link: String,
+    pub comments_open: bool,
+    pub updated_at: i64,
+    pub tags: Vec<Tag>,
+    pub thumb: Option<Media>,
+    pub date: String,
+    pub date_iso: String,
+    pub minutes: usize,
+}
+
+impl Post {
+    fn from_row(row: &Row, with_body: bool) -> rusqlite::Result<Self> {
+        let media_at = if with_body { POST_WIDTH + 2 } else { POST_WIDTH };
+        let tags: Option<String> = row.get(13)?;
+        Ok(Self {
+            id: row.get(0)?,
+            kind: row.get(1)?,
+            slug: row.get(2)?,
+            title: row.get(3)?,
+            summary: row.get(4)?,
+            status: row.get(5)?,
+            published_at: row.get(6)?,
+            role: row.get(7)?,
+            client: row.get(8)?,
+            year: row.get(9)?,
+            link: row.get(10)?,
+            comments_open: row.get(11)?,
+            updated_at: row.get(12)?,
+            tags: tags
+                .map(|t| t.split('\u{1f}').map(|name| Tag { slug: util::slugify(name), name: name.to_string() }).collect())
+                .unwrap_or_default(),
+            body_md: if with_body { row.get(POST_WIDTH)? } else { String::new() },
+            body_html: if with_body { row.get(POST_WIDTH + 1)? } else { String::new() },
+            thumb: Media::from_row(row, media_at)?,
+            date: String::new(),
+            date_iso: String::new(),
+            minutes: 0,
+        })
+    }
+
+    fn dated(mut self, offset: i64) -> Self {
+        let ts = self.published_at.unwrap_or(self.updated_at);
+        self.date = util::date_long(ts, offset);
+        self.date_iso = util::rfc3339(ts);
+        self.minutes = (self.body_md.split_whitespace().count() / 220).max(1);
+        self
+    }
+
+    pub fn is_blog(&self) -> bool {
+        self.kind == "blog"
+    }
+
+    pub fn is_published(&self) -> bool {
+        self.status == "published"
+    }
+
+    pub fn url(&self) -> String {
+        format!("/{}/{}", self.kind, self.slug)
+    }
+
+    pub fn is_scheduled(&self) -> bool {
+        self.is_published() && self.published_at.is_some_and(|t| t > util::now())
+    }
+
+    pub fn status_label(&self) -> &'static str {
+        match (self.is_published(), self.is_scheduled()) {
+            (true, true) => "Scheduled",
+            (true, false) => "Published",
+            _ => "Draft",
+        }
+    }
+
+    pub fn tone(&self) -> &'static str {
+        TONES[self.id.rem_euclid(5) as usize]
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        kind_label(&self.kind)
+    }
+
+    pub fn work_meta(&self) -> String {
+        [self.year.as_str(), self.role.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    pub fn tags_text(&self) -> String {
+        self.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ")
+    }
+}
+
+pub fn kind_label(kind: &str) -> &'static str {
+    if kind == "work" { "Work" } else { "Blog" }
+}
+
+fn listing(conn: &Connection, tail: &str, args: &[&dyn rusqlite::ToSql], offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let sql = format!("SELECT {POST_COLS}, {MEDIA_COLS} FROM posts p LEFT JOIN media m ON m.id = p.thumb_id {tail}");
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(args, |r| Post::from_row(r, false))?;
+    rows.map(|p| p.map(|p| p.dated(offset))).collect()
+}
+
+pub fn published(conn: &Connection, kind: &str, limit: i64, skip: i64, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = format!("WHERE {LIVE} AND p.kind = ?2 ORDER BY p.published_at DESC, p.id DESC LIMIT ?3 OFFSET ?4");
+    listing(conn, &tail, params![util::now(), kind, limit, skip], offset)
+}
+
+pub fn published_count(conn: &Connection, kind: &str) -> rusqlite::Result<i64> {
+    conn.query_row(&format!("SELECT count(*) FROM posts p WHERE {LIVE} AND p.kind = ?2"), params![util::now(), kind], |r| r.get(0))
+}
+
+pub fn published_tagged(conn: &Connection, tag: &str, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = format!(
+        "WHERE {LIVE} AND EXISTS (SELECT 1 FROM post_tags t WHERE t.post_id = p.id AND t.slug = ?2) \
+         ORDER BY p.published_at DESC, p.id DESC LIMIT 200"
+    );
+    listing(conn, &tail, params![util::now(), tag], offset)
+}
+
+pub fn all_posts(conn: &Connection, kind: &str, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = "WHERE p.kind = ?1 ORDER BY p.status = 'published', coalesce(p.published_at, p.updated_at) DESC, p.id DESC";
+    listing(conn, tail, params![kind], offset)
+}
+
+pub fn drafts(conn: &Connection, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    listing(conn, "WHERE p.status = 'draft' ORDER BY p.updated_at DESC LIMIT 8", params![], offset)
+}
+
+fn one(conn: &Connection, filter: &str, args: &[&dyn rusqlite::ToSql], offset: i64) -> rusqlite::Result<Option<Post>> {
+    let sql = format!(
+        "SELECT {POST_COLS}, p.body_md, p.body_html, {MEDIA_COLS} FROM posts p LEFT JOIN media m ON m.id = p.thumb_id WHERE {filter}"
+    );
+    let post = conn.prepare_cached(&sql)?.query_row(args, |r| Post::from_row(r, true)).optional()?;
+    Ok(post.map(|p| p.dated(offset)))
+}
+
+pub fn post_by_slug(conn: &Connection, kind: &str, slug: &str, offset: i64) -> rusqlite::Result<Option<Post>> {
+    one(conn, "p.kind = ?1 AND p.slug = ?2", params![kind, slug], offset)
+}
+
+pub fn post_by_id(conn: &Connection, id: i64, offset: i64) -> rusqlite::Result<Option<Post>> {
+    one(conn, "p.id = ?1", params![id], offset)
+}
+
+pub fn post_media(conn: &Connection, post_id: i64) -> rusqlite::Result<Vec<Media>> {
+    let sql =
+        format!("SELECT {MEDIA_COLS} FROM post_media pm JOIN media m ON m.id = pm.media_id WHERE pm.post_id = ?1 ORDER BY pm.position");
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([post_id], |r| Media::from_row(r, 0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
+}
+
+pub fn set_tags(conn: &Connection, post_id: i64, tags: &[Tag]) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM post_tags WHERE post_id = ?1", [post_id])?;
+    for tag in tags {
+        conn.execute("INSERT OR IGNORE INTO post_tags (post_id, slug, name) VALUES (?1, ?2, ?3)", params![post_id, tag.slug, tag.name])?;
+    }
+    Ok(())
+}
+
+/// The name a tag is shown under, taken from its most recent live post.
+pub fn tag_name(conn: &Connection, slug: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        &format!("SELECT t.name FROM post_tags t JOIN posts p ON p.id = t.post_id WHERE t.slug = ?2 AND {LIVE} ORDER BY p.published_at DESC LIMIT 1"),
+        params![util::now(), slug],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+pub struct Hit {
+    pub post: Post,
+    /// Matching text with the hits wrapped in `<mark>`, already escaped.
+    pub snippet: String,
+}
+
+/// Turns what a visitor typed into an FTS5 query: every word must match, the last as a prefix.
+/// Punctuation is dropped so nothing typed can reach the query syntax.
+pub fn fts_query(input: &str) -> Option<String> {
+    let words: Vec<String> = input
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(8)
+        .map(|w| format!("\"{}\"", w.chars().take(40).collect::<String>()))
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    Some(format!("{}*", words.join(" ")))
+}
+
+pub fn search(conn: &Connection, query: &str, offset: i64) -> rusqlite::Result<Vec<Hit>> {
+    let sql = format!(
+        "SELECT {POST_COLS}, {MEDIA_COLS}, snippet(posts_fts, -1, char(2), char(3), ' … ', 26) \
+         FROM posts_fts JOIN posts p ON p.id = posts_fts.rowid LEFT JOIN media m ON m.id = p.thumb_id \
+         WHERE posts_fts MATCH ?2 AND {LIVE} ORDER BY rank LIMIT 30"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(params![util::now(), query], |r| {
+        let raw: String = r.get(POST_WIDTH + MEDIA_WIDTH)?;
+        // The index holds raw Markdown; its punctuation is noise in a result line.
+        let snippet = util::xml_escape(&raw.replace(['`', '*', '#'], "")).replace('\u{2}', "<mark>").replace('\u{3}', "</mark>");
+        Ok(Hit { post: Post::from_row(r, false)?, snippet })
+    })?;
+    rows.map(|h| h.map(|h| Hit { post: h.post.dated(offset), snippet: h.snippet })).collect()
+}
+
+/// A slug not used by another post of the same kind: `base`, then `base-2`, `base-3`.
+pub fn free_slug(conn: &Connection, kind: &str, base: &str, own_id: i64) -> rusqlite::Result<String> {
+    let mut candidate = base.to_string();
+    let mut n = 1;
+    loop {
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM posts WHERE kind = ?1 AND slug = ?2 AND id <> ?3)",
+            params![kind, candidate, own_id],
+            |r| r.get(0),
+        )?;
+        if !taken {
+            return Ok(candidate);
+        }
+        n += 1;
+        candidate = format!("{base}-{n}");
+    }
+}

@@ -1,0 +1,12 @@
+target/
+data/
+.git/
+.direnv/
+.envrc
+*.md
+Dockerfile
+compose.yaml
+tests/
+.github/
+scripts/
+.private/

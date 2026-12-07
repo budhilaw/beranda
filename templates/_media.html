@@ -1,0 +1,21 @@
+{% if !media.is_empty() %}
+<section class="attached" aria-label="Photos and video">
+  {% for m in media %}
+  {% if m.is_video() %}
+  <figure class="attached-video">
+    <video controls preload="{% if m.poster.is_some() %}none{% else %}metadata{% endif %}" playsinline width="1280" height="720"{% if let Some(poster) = m.poster_url() %} poster="{{ poster }}"{% endif %}{% if !m.alt.is_empty() %} aria-label="{{ m.alt }}"{% endif %}>
+      <source src="{{ m.url() }}" type="{{ m.mime() }}">
+      <a href="{{ m.url() }}">Download the video</a>
+    </video>
+    {% if !m.alt.is_empty() %}<figcaption>{{ m.alt }}</figcaption>{% endif %}
+  </figure>
+  {% else %}
+  <figure>
+    <a href="{{ m.url() }}" data-lightbox data-caption="{{ m.alt }}" aria-label="View larger{% if !m.alt.is_empty() %}: {{ m.alt }}{% endif %}">
+      <img src="{{ m.thumb_url() }}" alt="{{ m.alt }}" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+    </a>
+  </figure>
+  {% endif %}
+  {% endfor %}
+</section>
+{% endif %}

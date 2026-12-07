@@ -1,0 +1,27 @@
+{% extends "admin/base.html" %}
+{% block title %}Comments{% endblock %}
+{% block content %}
+<header class="slab on-pastel">
+  <h1 class="display slab-title">Comments</h1>
+  <p class="slab-lead">Nothing shows on the site until you approve it.</p>
+</header>
+<nav class="tabs" aria-label="Comment status">
+  <a href="/admin/comments"{% if status == "pending" %} aria-current="page"{% endif %}>Waiting ({{ counts.pending }})</a>
+  <a href="/admin/comments?status=approved"{% if status == "approved" %} aria-current="page"{% endif %}>Approved ({{ counts.approved }})</a>
+  <a href="/admin/comments?status=rejected"{% if status == "rejected" %} aria-current="page"{% endif %}>Rejected ({{ counts.rejected }})</a>
+</nav>
+
+{% if items.is_empty() %}
+<p class="empty">
+  {% if status == "pending" %}No comments waiting. New ones show up here before anyone else sees them.
+  {% else if status == "approved" %}No approved comments yet. Approve one from the Waiting tab and it appears under its post.
+  {% else %}No rejected comments. Anything you reject is kept here in case you change your mind.{% endif %}
+</p>
+{% else %}
+<ul class="mod-list">
+  {% for cm in items %}
+  {% include "admin/_comment.html" %}
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

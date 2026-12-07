@@ -1,0 +1,13 @@
+<li class="mod">
+  <div class="mod-body">
+    <p class="mod-by"><strong>{{ cm.author }}</strong>{% if !cm.email.is_empty() %} · <a href="mailto:{{ cm.email }}">{{ cm.email }}</a>{% endif %} · <time datetime="{{ cm.date_iso }}">{{ cm.date }}</time></p>
+    {% for line in cm.paragraphs() %}<p>{{ line }}</p>{% endfor %}
+    <p class="hint">On <a href="/blog/{{ cm.post_slug }}">{{ cm.post_title }}</a> · sender {{ cm.ip_hash }}</p>
+  </div>
+  <form class="mod-actions" method="post" action="/admin/comments/{{ cm.id }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    {% if cm.status != "approved" %}<button class="button" name="action" value="approve">Approve</button>{% endif %}
+    {% if cm.status != "rejected" %}<button class="button quiet" name="action" value="reject">Reject</button>{% endif %}
+    {% if cm.status != "pending" %}<button class="button danger" name="action" value="delete" data-confirm="Delete this comment for good?">Delete</button>{% endif %}
+  </form>
+</li>

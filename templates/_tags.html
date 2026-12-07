@@ -1,0 +1,5 @@
+{% if !p.tags.is_empty() %}
+<ul class="tags" aria-label="Tags">
+  {% for t in p.tags %}<li><a href="/tag/{{ t.slug }}" rel="tag">{{ t.name }}</a></li>{% endfor %}
+</ul>
+{% endif %}

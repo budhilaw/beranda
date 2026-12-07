@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<article class="post">
+  <header class="post-head">
+    <h1 class="display h1">About</h1>
+  </header>
+  <div class="prose">{{ c.site.about_html|safe }}</div>
+</article>
+{% endblock %}

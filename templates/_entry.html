@@ -1,0 +1,12 @@
+<li class="entry">
+  <div class="entry-text">
+    <p class="meta">{{ p.kind_label() }} · <time datetime="{{ p.date_iso }}">{{ p.date }}</time></p>
+    <h2 class="display h3"><a href="{{ p.url() }}">{{ p.title }}</a></h2>
+    {% if !p.summary.is_empty() %}<p>{{ p.summary }}</p>{% endif %}
+  </div>
+  {% if let Some(m) = p.thumb %}
+  <a class="entry-image" href="{{ p.url() }}" tabindex="-1" aria-hidden="true">
+    <img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+  </a>
+  {% endif %}
+</li>

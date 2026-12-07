@@ -1,0 +1,560 @@
+{% extends "admin/base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1 class="display page-title">Settings</h1>
+<nav class="subnav" aria-label="Settings">
+  <a href="/admin/settings?tab=home"{% if tab == "home" %} aria-current="page"{% endif %}>Home page</a>
+  <a href="/admin/settings?tab=about"{% if tab == "about" %} aria-current="page"{% endif %}>About</a>
+  <a href="/admin/settings?tab=links"{% if tab == "links" %} aria-current="page"{% endif %}>Links</a>
+  <a href="/admin/settings?tab=site"{% if tab == "site" %} aria-current="page"{% endif %}>Site</a>
+  <a href="/admin/settings?tab=icons"{% if tab == "icons" %} aria-current="page"{% endif %}>Icons</a>
+  <a href="/admin/settings?tab=security"{% if tab == "security" %} aria-current="page"{% endif %}>Security</a>
+  <a href="/admin/settings?tab=devices"{% if tab == "devices" %} aria-current="page"{% endif %}>Devices</a>
+  <a href="/admin/settings?tab=activity"{% if tab == "activity" %} aria-current="page"{% endif %}>Activity</a>
+  <a href="/admin/settings?tab=backup"{% if tab == "backup" %} aria-current="page"{% endif %}>Backup</a>
+  <a href="/admin/settings?tab=keys"{% if tab == "keys" %} aria-current="page"{% endif %}>API keys</a>
+</nav>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+
+{% if tab == "home" %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="home">
+  <div class="pane-head">
+    <h2 class="panel-title">Home page</h2>
+    <p class="hint">What visitors see first: your name, the large line and your portrait.</p>
+  </div>
+  <div class="pane-split">
+    <div class="pane-col">
+    <div class="field">
+      <label for="s-name">Your name</label>
+      <input class="input" id="s-name" name="name" value="{{ s.name }}" required maxlength="80">
+    </div>
+    <div class="field">
+      <label for="s-headline">Headline</label>
+      <input class="input" id="s-headline" name="headline" value="{{ s.headline }}" maxlength="120">
+      <p class="hint">The large line at the top of the home page. Empty shows your name there instead.</p>
+    </div>
+    <div class="field">
+      <label for="s-intro">Introduction</label>
+      <textarea class="input" id="s-intro" name="intro" rows="3" maxlength="600">{{ s.intro }}</textarea>
+    </div>
+    </div>
+    <div class="pane-col">
+    <div class="field" data-thumb>
+      <span class="label">Portrait</span>
+      <input type="hidden" name="portrait_id" value="{% if let Some(m) = s.portrait %}{{ m.id }}{% endif %}" data-thumb-id>
+      <div class="thumb-slot" data-thumb-preview>
+        {% if let Some(m) = s.portrait %}<img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">{% else %}<p class="hint">No portrait. The home page runs the headline full width.</p>{% endif %}
+      </div>
+      <div class="actions">
+        <button class="button quiet" type="button" data-thumb-choose>Choose image</button>
+        <button class="button quiet" type="button" data-thumb-clear{% if s.portrait.is_none() %} hidden{% endif %}>Remove</button>
+      </div>
+      <p class="hint">A cutout PNG with a transparent background sits best on the coloured panel.</p>
+    </div>
+    </div>
+  </div>
+  <div class="savebar"><button class="button" type="submit">Save home page</button></div>
+</form>
+{% endif %}
+{% if tab == "about" %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="about">
+  <div class="pane-head">
+    <h2 class="panel-title">About page</h2>
+    <p class="hint">A page of its own, linked from the menu.</p>
+  </div>
+    <div class="field">
+      <label for="s-about">About you</label>
+      <textarea class="input code" id="s-about" name="about" rows="10">{{ s.about_md }}</textarea>
+      <p class="hint">Markdown. Leave it empty and the About page and its menu link disappear.</p>
+    </div>
+  <div class="savebar"><button class="button" type="submit">Save about page</button></div>
+</form>
+{% endif %}
+{% if tab == "links" %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="links">
+  <div class="pane-head">
+    <h2 class="panel-title">Links</h2>
+    <p class="hint">How people reach you. They show as icons on the home page.</p>
+  </div>
+    <div class="field">
+      <label for="s-email">Email</label>
+      <input class="input" id="s-email" name="email" type="email" value="{{ s.email }}" maxlength="120" placeholder="email@example.com">
+      <p class="hint">Shown on the home page as a mail button. Leave empty to hide it.</p>
+    </div>
+    <div class="field">
+      <label for="s-links">Other links</label>
+      <textarea class="input code" id="s-links" name="links" rows="4" placeholder="GitHub | https://github.com/your-name">{{ s.links_raw }}</textarea>
+      <p class="hint">One per line: a label, a bar, then the address.</p>
+    </div>
+  <div class="savebar"><button class="button" type="submit">Save links</button></div>
+</form>
+{% endif %}
+{% if tab == "site" %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="site">
+  <div class="pane-head">
+    <h2 class="panel-title">Site</h2>
+    <p class="hint">Details for search engines, dates and comments.</p>
+  </div>
+    <div class="field">
+      <label for="s-desc">Description for search engines</label>
+      <textarea class="input" id="s-desc" name="description" rows="2" maxlength="300">{{ s.description }}</textarea>
+    </div>
+    <div class="field-pair">
+      <div class="field">
+        <label for="s-offset">Your time zone</label>
+        <input class="input" id="s-offset" name="utc_offset" value="{{ s.offset_label() }}" maxlength="6" placeholder="+07:00">
+        <p class="hint">Hours from UTC. Jakarta (WIB) is +07:00. Visitors elsewhere see dates in their own time zone, and times use the 24-hour clock.</p>
+      </div>
+      <div class="field">
+        <label for="s-lang">Language code</label>
+        <input class="input" id="s-lang" name="lang" value="{{ s.lang }}" maxlength="12" placeholder="en">
+        <p class="hint">What you write in: en, id and so on.</p>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" name="comments_enabled" value="1"{% if s.comments_enabled %} checked{% endif %}> Accept comments on blog posts</label>
+  <div class="savebar"><button class="button" type="submit">Save site details</button></div>
+</form>
+{% endif %}
+{% if tab == "icons" %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="icons">
+  <div class="pane-head">
+    <h2 class="panel-title">Icon and link previews</h2>
+    <p class="hint">The small pictures browsers and chat apps show for this site.</p>
+  </div>
+  <div class="pane-split">
+    <div class="field pane-col" data-thumb>
+      <span class="label">Site icon</span>
+      <input type="hidden" name="icon_id" value="{% if let Some(m) = s.icon %}{{ m.id }}{% endif %}" data-thumb-id>
+      <div class="thumb-slot" data-thumb-preview>
+        {% if let Some(m) = s.icon %}<img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">{% else %}<p class="hint">No icon chosen. Browser tabs show the first letter of your name on a mint square.</p>{% endif %}
+      </div>
+      <div class="actions">
+        <button class="button quiet" type="button" data-thumb-choose>Choose image</button>
+        <button class="button quiet" type="button" data-thumb-clear{% if s.icon.is_none() %} hidden{% endif %}>Remove</button>
+      </div>
+      <p class="hint">A square image works best. It's cropped to a square and shrunk for browser tabs and home screens.</p>
+    </div>
+    <div class="field pane-col" data-thumb>
+      <span class="label">Image for shared links</span>
+      <input type="hidden" name="share_id" value="{% if let Some(m) = s.share %}{{ m.id }}{% endif %}" data-thumb-id>
+      <div class="thumb-slot" data-thumb-preview>
+        {% if let Some(m) = s.share %}<img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">{% else %}<p class="hint">Nothing chosen. Pages without a thumbnail show a plain card with the mint arch.</p>{% endif %}
+      </div>
+      <div class="actions">
+        <button class="button quiet" type="button" data-thumb-choose>Choose image</button>
+        <button class="button quiet" type="button" data-thumb-clear{% if s.share.is_none() %} hidden{% endif %}>Remove</button>
+      </div>
+      <p class="hint">Shown when a link to the site is pasted into a chat or a social post. A wide photo, about 1200 by 630, fits most apps.</p>
+    </div>
+  </div>
+  <div class="savebar"><button class="button" type="submit">Save icons</button></div>
+</form>
+{% endif %}
+{% if tab == "security" %}
+<div class="pane-pair">
+<form class="panel pane" method="post" action="/admin/password">
+    <h2 class="panel-title">Change password</h2>
+    {% if let Some(e) = password_error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+    <div class="field">
+      <label for="pw-current">Current password</label>
+      <input class="input" id="pw-current" name="current" type="password" autocomplete="current-password" required>
+    </div>
+    <div class="field-pair">
+      <div class="field">
+        <label for="pw-new">New password</label>
+        <input class="input" id="pw-new" name="new" type="password" autocomplete="new-password" minlength="10" required>
+      </div>
+      <div class="field">
+        <label for="pw-confirm">New password again</label>
+        <input class="input" id="pw-confirm" name="confirm" type="password" autocomplete="new-password" minlength="10" required>
+      </div>
+    </div>
+    <p class="hint">Changing it signs out every other device and revokes every API key.</p>
+    <div class="savebar"><button class="button" type="submit">Change password</button></div>
+</form>
+
+<section class="panel pane" id="two-step" aria-labelledby="two-step-h">
+  <h2 class="panel-title" id="two-step-h">Two-step sign-in</h2>
+  {% if let Some(e) = two_step.error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+
+  {% if !two_step.fresh_codes.is_empty() %}
+  <p class="notice" role="status">Two-step sign-in is on. Save these recovery codes somewhere safe now; they won't be shown again.</p>
+  <ul class="codes">
+    {% for code in two_step.fresh_codes %}<li><code>{{ code }}</code></li>{% endfor %}
+  </ul>
+  <p class="hint">Each code signs you in once if you lose your phone.</p>
+  {% else if two_step.on %}
+  <p>On. Signing in needs your password and a code from your authenticator app. {{ two_step.codes_left }} recovery code{% if two_step.codes_left != 1 %}s{% endif %} left.</p>
+  <form method="post" action="/admin/2fa/off" class="stack">
+    <div class="field">
+      <label for="ts-pass">Current password</label>
+      <input class="input" id="ts-pass" name="current" type="password" autocomplete="current-password" required>
+    </div>
+    <button class="button danger" type="submit">Turn off two-step sign-in</button>
+  </form>
+  {% else if let Some(secret) = two_step.pending %}
+  <p>Scan this with an authenticator app such as Aegis, 2FAS or Google Authenticator, then type the six digits it shows.</p>
+  <div class="qr-row">
+    {{ two_step.qr|safe }}
+    <div>
+      <p class="hint">Can't scan it? Type this key into the app instead:</p>
+      <p><code class="secret">{{ secret }}</code></p>
+    </div>
+  </div>
+  <form method="post" action="/admin/2fa/confirm" class="stack">
+    <div class="field">
+      <label for="ts-code">Code from the app</label>
+      <input class="input" id="ts-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+    </div>
+    <button class="button" type="submit">Turn on two-step sign-in</button>
+  </form>
+  {% else %}
+  <p>Off. Anyone who learns your password can sign in. With this on, they'd also need your phone.</p>
+  <form method="post" action="/admin/2fa/start">
+    <button class="button quiet" type="submit">Set up two-step sign-in</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel pane" aria-labelledby="guards-h">
+  <h2 class="panel-title" id="guards-h">Alerts and checks</h2>
+  <dl class="readout">
+    <div>
+      <dt>Wrong passwords</dt>
+      <dd>Five wrong tries block that address for 15 minutes.</dd>
+    </div>
+    <div>
+      <dt>Alert e-mails</dt>
+      {% if let Some(to) = mail_to %}
+      <dd>On. Every sign-in and every block is sent to {{ to }}.</dd>
+      {% else if mail_ready %}
+      <dd>Not sending yet. Add your e-mail address under Links, or set <code>BERANDA_MAIL_TO</code>.</dd>
+      {% else %}
+      <dd>Off. Set <code>BERANDA_SMTP_URL</code> and <code>BERANDA_MAIL_FROM</code> on the server to turn them on.</dd>
+      {% endif %}
+    </div>
+    <div>
+      <dt>Human check</dt>
+      {% if turnstile_on %}
+      <dd>On. Sign-in and comments both need the Cloudflare Turnstile check.</dd>
+      {% else %}
+      <dd>Off. Set <code>BERANDA_TURNSTILE_SITE_KEY</code> and <code>BERANDA_TURNSTILE_SECRET</code> on the server to require it.</dd>
+      {% endif %}
+    </div>
+  </dl>
+  {% if mail_to.is_some() %}
+  <form method="post" action="/admin/mail/test">
+    <button class="button quiet" type="submit">Send a test e-mail</button>
+  </form>
+  {% endif %}
+</section>
+</div>
+{% endif %}
+
+{% if tab == "backup" %}
+{% if let Some(bucket) = remote.bucket %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="backup">
+  <div class="pane-head">
+    <h2 class="panel-title">Automatic backup</h2>
+    <p class="hint">A copy of the database goes to your private bucket <code>{{ bucket }}</code> on the schedule you set here.</p>
+  </div>
+  <div class="pane-split">
+    <div class="pane-col">
+      <fieldset class="field">
+        <legend class="label">How often</legend>
+        <div class="choices">
+          {% for choice in choices %}
+          <label class="check"><input type="radio" name="backup_every" value="{{ choice.0 }}"{% if choice.0 == s.backup_every %} checked{% endif %}> {{ choice.1 }}</label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="field">
+        <label for="bk-keep">Keep each backup for</label>
+        <div class="with-unit"><input class="input" id="bk-keep" name="backup_keep" type="number" inputmode="numeric" min="1" max="3650" value="{{ s.backup_keep }}" required> <span>days</span></div>
+        <p class="hint">Older ones are deleted after a new backup has gone up. The newest three always stay, whatever their age.</p>
+      </div>
+    </div>
+    <div class="pane-col">
+      <dl class="readout">
+        {% if let Some(st) = remote.status %}
+        <div>
+          <dt>Last backup</dt>
+          {% if let Some(last) = st.last %}
+          <dd>{% if !st.ok %}<span class="chip status-scheduled">Failed</span> {% endif %}{{ last }}<span class="hint">{{ st.note }}</span></dd>
+          {% else %}
+          <dd>None yet.</dd>
+          {% endif %}
+        </div>
+        <div>
+          <dt>Next one</dt>
+          <dd>{% if let Some(next) = st.next %}{{ next }}{% else %}Not scheduled. Backups are off.{% endif %}</dd>
+        </div>
+        {% endif %}
+        <div>
+          <dt>In the bucket</dt>
+          {% if let Some(why) = remote.list_error %}
+          <dd>The bucket couldn't be read: {{ why }}</dd>
+          {% else if remote.listed.is_empty() %}
+          <dd>Nothing yet.</dd>
+          {% else %}
+          <dd>{{ remote.listed.len() }} backup{% if remote.listed.len() != 1 %}s{% endif %}
+            <ul class="backup-list">
+              {% for b in remote.listed.iter().take(5) %}<li>{{ b.when }} <span class="hint">{{ b.size }}</span></li>{% endfor %}
+            </ul>
+          </dd>
+          {% endif %}
+        </div>
+      </dl>
+    </div>
+  </div>
+  <div class="savebar">
+    <button class="button" type="submit">Save schedule</button>
+    <button class="button quiet" type="submit" formaction="/admin/backup/run" formnovalidate>Back up now</button>
+  </div>
+</form>
+{% else %}
+<section class="panel pane">
+  <div class="pane-head">
+    <h2 class="panel-title">Automatic backup</h2>
+    <p class="hint">Off. Set <code>BERANDA_S3_ENDPOINT</code>, its two keys and <code>BERANDA_BACKUP_BUCKET</code> on the server, and the schedule appears here.</p>
+  </div>
+</section>
+{% endif %}
+
+<form class="panel pane" method="post" action="/admin/backup">
+  <div class="pane-head">
+    <h2 class="panel-title">Download a copy</h2>
+    {% if let Some(at) = remote.photos_at %}
+    <p class="hint">One <code>.tar</code> file with the database: posts, comments and settings. Photos aren't in it because they live in your bucket at {{ at }}. Ones you delete wait 30 days in the backup bucket before they're gone.</p>
+    {% else %}
+    <p class="hint">One <code>.tar</code> file to keep somewhere else. The database holds posts, comments and settings; photos are separate files on this server, so a full copy needs both.</p>
+    {% endif %}
+  </div>
+  <div class="pane-split">
+    <div class="pane-col">
+      <dl class="readout">
+        <div>
+          <dt>Database</dt>
+          <dd>{{ stored.database }}</dd>
+        </div>
+        {% if remote.photos_at.is_none() %}
+        <div>
+          <dt>Photos</dt>
+          <dd>{{ stored.media }} in {{ stored.files }} file{% if stored.files != 1 %}s{% endif %}</dd>
+        </div>
+        {% endif %}
+      </dl>
+      {% if remote.photos_at.is_none() %}
+      <label class="check"><input type="checkbox" name="media" value="1" checked> Include photos</label>
+      {% endif %}
+    </div>
+    <div class="pane-col">
+      <div class="field">
+        <label for="bk-pass">Current password</label>
+        <input class="input" id="bk-pass" name="current" type="password" autocomplete="current-password" required>
+        <p class="hint">The file contains your password hash and sign-in secrets, so it asks first. Keep it private.</p>
+      </div>
+    </div>
+  </div>
+  <div class="savebar">
+    <button class="button" type="submit">Download backup</button>
+    <p class="hint">To restore, stop the site and put <code>beranda.db</code>{% if remote.photos_at.is_none() %} and <code>media/</code>{% endif %} back in the data folder.</p>
+  </div>
+</form>
+{% endif %}
+
+{% if tab == "keys" %}
+<section class="panel pane" aria-labelledby="keys-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="keys-h">API keys</h2>
+    <p class="hint">A key lets a program, such as an AI assistant, work on the site without signing in. It only does what you tick for it, and it can never reach your password, two-step sign-in, devices, settings, backups or other keys.</p>
+  </div>
+  {% if let Some(made) = keys.fresh %}
+  <p class="notice" role="status">The key “{{ made.name }}” is ready. Copy it now; it won't be shown again.</p>
+  <p><code class="secret key-once">{{ made.key }}</code></p>
+  <dl class="readout">
+    <div>
+      <dt>Address</dt>
+      <dd><code>{{ keys.address }}</code></dd>
+    </div>
+    <div>
+      <dt>Header</dt>
+      <dd><code>Authorization: Bearer</code> followed by the key. The address speaks the Model Context Protocol over HTTP.</dd>
+    </div>
+  </dl>
+  {% endif %}
+  {% if keys.list.is_empty() %}
+  <p class="hint">No keys yet. Create one below when a program needs to reach the site.</p>
+  {% else %}
+  <table class="grid devices">
+    <thead>
+      <tr><th scope="col">Key</th><th scope="col">Allowed to</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="visually-hidden">Revoke</span></th></tr>
+    </thead>
+    <tbody>
+      {% for k in keys.list %}
+      <tr>
+        <th scope="row">
+          <span class="device-name">
+            <strong>{{ k.name }}</strong>
+            <span class="hint">Ends in {{ k.hint }}, made {{ k.created }}</span>
+          </span>
+        </th>
+        <td data-label="Allowed to">{{ k.scopes }}</td>
+        <td data-label="Last used">{{ k.used }}{% if !k.used_ip.is_empty() %}<span class="hint">from {{ k.used_ip }}</span>{% endif %}</td>
+        <td data-label="Expires">{{ k.expires }}</td>
+        <td class="grid-act">
+          {% if k.is_active() %}
+          <form method="post" action="/admin/keys/revoke">
+            <input type="hidden" name="id" value="{{ k.id }}">
+            <button class="button quiet" type="submit">Revoke<span class="visually-hidden"> {{ k.name }}</span></button>
+          </form>
+          {% else if k.state == "revoked" %}
+          <span class="status status-draft">Revoked</span>
+          {% else %}
+          <span class="status status-draft">Expired</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">Revoking stops a key at once. Revoked and expired keys leave this list after 30 days. What each key did is under Activity.</p>
+  {% endif %}
+</section>
+
+<form class="panel pane" method="post" action="/admin/keys" aria-labelledby="newkey-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="newkey-h">New key</h2>
+    <p class="hint">Give each program its own key with the least it needs, so one can be revoked without stopping the others.</p>
+  </div>
+  {% if let Some(e) = keys.error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  {% if keys.full %}
+  <p>Ten keys are working, which is the limit. Revoke one above to make room.</p>
+  {% else %}
+  <div class="pane-split">
+    <div class="pane-col">
+      <div class="field">
+        <label for="k-name">Name</label>
+        <input class="input" id="k-name" name="name" value="{{ keys.name }}" maxlength="40" required>
+        <p class="hint">What will use it, such as “Claude on my laptop”.</p>
+      </div>
+      <fieldset class="field">
+        <legend class="label">Allowed to</legend>
+        <div class="perms">
+          {% for scope in scopes %}
+          <label class="check perm"><input type="checkbox" name="scope" value="{{ scope.0 }}"{% if keys.has(scope.0) %} checked{% endif %}> <span>{{ scope.1 }}<span class="hint">{{ scope.2 }}</span></span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    </div>
+    <div class="pane-col">
+      <fieldset class="field">
+        <legend class="label">Works for</legend>
+        <div class="choices">
+          {% for life in lifetimes %}
+          <label class="check"><input type="radio" name="days" value="{{ life.0 }}"{% if life.0 == keys.days %} checked{% endif %}> {{ life.1 }}</label>
+          {% endfor %}
+        </div>
+        <p class="hint">Every key expires. Make a new one when it does.</p>
+      </fieldset>
+      <div class="field">
+        <label for="k-pass">Your password</label>
+        <input class="input" id="k-pass" name="current" type="password" autocomplete="current-password" required>
+      </div>
+      {% if two_step.on %}
+      <div class="field">
+        <label for="totp">Code from your authenticator app</label>
+        <input class="input" id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+        <p class="hint">Six digits. A code that was already used to sign in won't work twice, so wait for the next one.</p>
+      </div>
+      {% else %}
+      <p class="hint">Two-step sign-in is off, so the password alone confirms this. Turn it on under Security to add a code here too.</p>
+      {% endif %}
+    </div>
+  </div>
+  <div class="savebar"><button class="button" type="submit">Create key</button></div>
+  {% endif %}
+</form>
+{% endif %}
+
+{% if tab == "devices" %}
+<section class="panel pane" aria-labelledby="devices-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="devices-h">Signed-in devices</h2>
+    <p class="hint">{{ sessions.len() }} device{% if sessions.len() != 1 %}s{% endif %} can open this admin. A sign-in lasts 30 days, then asks for the password again.</p>
+  </div>
+  <table class="grid devices">
+    <thead>
+      <tr><th scope="col">Device</th><th scope="col">Last active</th><th scope="col">Signed in</th><th scope="col">Expires</th><th scope="col"><span class="visually-hidden">Sign out</span></th></tr>
+    </thead>
+    <tbody>
+      {% for d in sessions %}
+      <tr>
+        <th scope="row">
+          <span class="device">
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#d-{{ d.kind }}"></use></svg>
+            <span class="device-name">
+              <strong>{{ d.browser }}</strong>{% if d.current %} <span class="here">This device</span>{% endif %}
+              {% if !d.system.is_empty() %}<span class="hint">{{ d.system }}</span>{% endif %}
+            </span>
+          </span>
+        </th>
+        <td data-label="Last active">{{ d.seen }}{% if d.moved() %}<span class="hint">from {{ d.seen_ip }}</span>{% endif %}</td>
+        <td data-label="Signed in">{{ d.started }}{% if !d.ip.is_empty() %}<span class="hint">from {{ d.ip }}</span>{% endif %}</td>
+        <td data-label="Expires">{{ d.expires }}</td>
+        <td class="grid-act">
+          {% if !d.current %}
+          <form method="post" action="/admin/sessions/revoke">
+            <input type="hidden" name="id" value="{{ d.id }}">
+            <button class="button quiet" type="submit">Sign out<span class="visually-hidden"> {{ d.device }}, {{ d.started }}</span></button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if sessions.len() > 1 %}
+  <form class="savebar" method="post" action="/admin/sessions/revoke">
+    <button class="button danger" type="submit">Sign out everywhere else</button>
+    <p class="hint">Use this if a device was lost or you see one you don't know.</p>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if tab == "activity" %}
+<section class="panel pane" aria-labelledby="activity-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="activity-h">Account activity</h2>
+    <p class="hint">Sign-ins and changes made from this admin, newest first. The last 500 are kept and this page shows 100.</p>
+  </div>
+  {% if activity.is_empty() %}
+  <p class="over-none">Nothing recorded yet. Sign-ins, saved posts and changed settings will be listed here from now on.</p>
+  {% else %}
+  <table class="grid activity">
+    <thead>
+      <tr><th scope="col">When</th><th scope="col">What happened</th><th scope="col">Device</th><th scope="col">Address</th></tr>
+    </thead>
+    <tbody>
+      {% for a in activity %}
+      <tr>
+        <td data-label="When"><time datetime="{{ a.when_iso }}">{{ a.when }}</time></td>
+        <th scope="row">{% if a.warn %}<span class="chip status-scheduled">Check this</span> {% endif %}{{ a.what }}{% if !a.detail.is_empty() %}<span class="hint">{{ a.detail }}</span>{% endif %}</th>
+        <td data-label="Device">{{ a.device }}</td>
+        <td data-label="Address">{{ a.ip }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
+{% include "admin/_picker.html" %}
+{% endblock %}

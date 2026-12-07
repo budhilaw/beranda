@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="{{ c.site.lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ c.title }}</title>
+{% if !c.description.is_empty() %}<meta name="description" content="{{ c.description }}">{% endif %}
+{% if !c.path.is_empty() %}<link rel="canonical" href="{{ c.base_url }}{{ c.path }}">{% endif %}
+<meta property="og:title" content="{{ c.title }}">
+<meta property="og:site_name" content="{{ c.site.name }}">
+{% if !c.description.is_empty() %}<meta property="og:description" content="{{ c.description }}">{% endif %}
+{% if !c.path.is_empty() %}<meta property="og:url" content="{{ c.base_url }}{{ c.path }}">{% endif %}
+<meta property="og:type" content="website">
+{% if let Some(image) = c.image %}<meta property="og:image" content="{{ image }}">
+<meta name="twitter:card" content="summary_large_image">{% endif %}
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/icon?v={{ c.site.icon_file }}">
+<link rel="apple-touch-icon" href="/icon?v={{ c.site.icon_file }}">
+<link rel="alternate" type="application/rss+xml" title="{{ c.site.name }}" href="/feed.xml">
+<link rel="preload" href="{{ c.assets }}/fonts/literata-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{{ c.assets }}/fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ c.assets }}/site.css">
+<script src="{{ c.assets }}/theme.js"></script>
+<script src="{{ c.assets }}/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="/"{% if c.nav == "home" %} aria-current="page"{% endif %}>{{ c.site.name }}</a>
+  <nav class="top-nav" aria-label="Main">
+    <a href="/blog"{% if c.nav == "blog" %} aria-current="page"{% endif %}>Blog</a>
+    <a href="/work"{% if c.nav == "work" %} aria-current="page"{% endif %}>Work</a>
+    {% if c.site.has_gallery %}<a href="/gallery"{% if c.nav == "gallery" %} aria-current="page"{% endif %}>Gallery</a>{% endif %}
+    {% if c.site.has_about() %}<a href="/about"{% if c.nav == "about" %} aria-current="page"{% endif %}>About</a>{% endif %}
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle hidden>Dark</button>
+</header>
+<main id="main">
+{% block content %}{% endblock %}
+</main>
+<footer class="foot">
+  <p class="foot-name">{{ c.site.name }}</p>
+  <ul class="foot-links">
+    <li><a href="/search">Search</a></li>
+    <li><a href="/feed.xml">RSS feed</a></li>
+  </ul>
+  <p class="foot-note">© {{ c.year }} {{ c.site.name }}</p>
+</footer>
+</body>
+</html>

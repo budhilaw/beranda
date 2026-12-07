@@ -1,0 +1,186 @@
+{% extends "admin/base.html" %}
+{% block title %}{% if is_new() %}New{% else %}{{ p.title }}{% endif %}{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1 class="display section-title">{% if is_new() %}{% if p.is_blog() %}New blog post{% else %}New project{% endif %}{% else %}Edit {% if p.is_blog() %}post{% else %}project{% endif %}{% endif %}</h1>
+  {% if !is_new() %}<a href="{{ p.url() }}">{% if p.is_published() && !p.is_scheduled() %}View on the site{% else %}Preview the draft{% endif %}</a>{% endif %}
+</div>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+
+<form class="editor" method="post" action="{% if is_new() %}/admin/posts/new{% else %}/admin/posts/{{ p.id }}{% endif %}" data-editor>
+  <input type="hidden" name="kind" value="{{ p.kind }}">
+  <button class="visually-hidden" type="submit" name="action" value="save" tabindex="-1">Save</button>
+  <div class="editor-main">
+    <div class="field">
+      <label for="p-title">Title</label>
+      <input class="input big" id="p-title" name="title" value="{{ p.title }}" required maxlength="200"{% if is_new() %} data-slug-source{% endif %}>
+    </div>
+    <div class="field">
+      <label for="p-slug">Address</label>
+      <div class="affix">
+        <span aria-hidden="true">/{{ p.kind }}/</span>
+        <input class="input" id="p-slug" name="slug" value="{{ p.slug }}" maxlength="80" autocapitalize="none" spellcheck="false" data-slug>
+      </div>
+      <p class="hint">Lowercase letters, numbers and dashes. Leave it empty to build it from the title.</p>
+    </div>
+    <div class="field">
+      <label for="p-summary">Summary</label>
+      <textarea class="input" id="p-summary" name="summary" rows="2" maxlength="400">{{ p.summary }}</textarea>
+      <p class="hint">One or two sentences. Shown in lists, in search results and when the link is shared.</p>
+    </div>
+    <div class="field">
+      <label for="p-body">Body</label>
+      <div class="write-top" data-write-top>
+        <button type="button" class="add-media" data-cmd="media" data-insert-media><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-image"></use></svg>Add media</button>
+        <div class="modes" role="group" aria-label="Editor mode" data-modes hidden>
+          <button type="button" data-mode="rich" aria-pressed="false">Visual</button>
+          <button type="button" data-mode="markdown" aria-pressed="true">Markdown</button>
+        </div>
+      </div>
+      <div class="write">
+      <div class="toolbar" role="toolbar" aria-label="Formatting">
+        <div class="menu" data-menu="format">
+          <button type="button" class="menu-button" aria-haspopup="listbox" aria-expanded="false" aria-label="Text style"><span data-menu-label>Paragraph</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-down"></use></svg></button>
+          <ul class="menu-list" role="listbox" aria-label="Text style" hidden>
+            <li><button type="button" role="option" data-value="p" aria-selected="true">Paragraph</button></li>
+            <li><button type="button" role="option" class="as-h2" data-value="h2" aria-selected="false">Heading</button></li>
+            <li><button type="button" role="option" class="as-h3" data-value="h3" aria-selected="false">Subheading</button></li>
+            <li><button type="button" role="option" class="as-pre" data-value="pre" aria-selected="false">Code block</button></li>
+          </ul>
+        </div>
+        <button type="button" data-cmd="bold" data-wrap="**" aria-label="Bold" title="Bold"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-bold"></use></svg></button>
+        <button type="button" data-cmd="italic" data-wrap="_" aria-label="Italic" title="Italic"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-italic"></use></svg></button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" data-cmd="list" data-prefix="- " aria-label="Bulleted list" title="Bulleted list"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-list"></use></svg></button>
+        <button type="button" data-cmd="numbered" data-prefix="1. " aria-label="Numbered list" title="Numbered list"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-numbered"></use></svg></button>
+        <button type="button" data-cmd="quote" data-prefix="> " aria-label="Quote" title="Quote"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-quote"></use></svg></button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" data-cmd="link" data-link aria-label="Link" title="Link"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-link"></use></svg></button>
+        <button type="button" data-cmd="code" data-wrap="`" aria-label="Inline code" title="Inline code"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-code"></use></svg></button>
+        <div class="menu menu-lang" data-menu="lang" hidden>
+          <button type="button" class="menu-button" aria-haspopup="listbox" aria-expanded="false" aria-label="Code language"><span data-menu-label>Plain text</span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-down"></use></svg></button>
+          <ul class="menu-list" role="listbox" aria-label="Code language" hidden>
+            <li><button type="button" role="option" data-value="" aria-selected="false">Plain text</button></li>
+            <li><button type="button" role="option" data-value="rust" aria-selected="false">Rust</button></li>
+            <li><button type="button" role="option" data-value="go" aria-selected="false">Go</button></li>
+            <li><button type="button" role="option" data-value="js" aria-selected="false">JavaScript</button></li>
+            <li><button type="button" role="option" data-value="ts" aria-selected="false">TypeScript</button></li>
+            <li><button type="button" role="option" data-value="python" aria-selected="false">Python</button></li>
+            <li><button type="button" role="option" data-value="sh" aria-selected="false">Shell</button></li>
+            <li><button type="button" role="option" data-value="sql" aria-selected="false">SQL</button></li>
+            <li><button type="button" role="option" data-value="nix" aria-selected="false">Nix</button></li>
+            <li><button type="button" role="option" data-value="swift" aria-selected="false">Swift</button></li>
+            <li><button type="button" role="option" data-value="kotlin" aria-selected="false">Kotlin</button></li>
+            <li><button type="button" role="option" data-value="java" aria-selected="false">Java</button></li>
+            <li><button type="button" role="option" data-value="c" aria-selected="false">C</button></li>
+            <li><button type="button" role="option" data-value="cpp" aria-selected="false">C++</button></li>
+            <li><button type="button" role="option" data-value="php" aria-selected="false">PHP</button></li>
+            <li><button type="button" role="option" data-value="json" aria-selected="false">JSON</button></li>
+            <li><button type="button" role="option" data-value="yaml" aria-selected="false">YAML</button></li>
+            <li><button type="button" role="option" data-value="toml" aria-selected="false">TOML</button></li>
+            <li><button type="button" role="option" data-value="dockerfile" aria-selected="false">Dockerfile</button></li>
+          </ul>
+        </div>
+      </div>
+      <div class="rich" data-rich hidden contenteditable="true" role="textbox" aria-multiline="true" aria-label="Body" spellcheck="true"></div>
+      <textarea class="input code" id="p-body" name="body_md" rows="22" spellcheck="true" data-body>{{ p.body_md }}</textarea>
+      <div class="write-foot">
+        <span data-words></span>
+        <span data-hint-rich hidden>Double-click a picture to describe it. Tables and embeds are edited under Markdown.</span>
+        <span data-hint-md>Markdown. A YouTube link on its own line becomes the player. HTML works too.</span>
+      </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="editor-side" aria-label="Post options">
+    <section class="panel publish">
+      <div class="publish-head">
+        <h2 class="panel-title">Publish</h2>
+        <span class="status status-{{ p.status_label()|lower }}">{{ p.status_label() }}</span>
+      </div>
+      <div class="field">
+        <label for="p-when">Publish date</label>
+        <input class="input" id="p-when" name="published_at" type="datetime-local" value="{{ published_local }}" data-icons="{{ c.assets }}/icons.svg">
+        <p class="hint">Site time (UTC{{ offset_label }}). Empty means the moment you publish. A future time schedules it.</p>
+      </div>
+      <div class="actions">
+        {% if p.is_published() %}
+        <button class="button" name="action" value="save">Save changes</button>
+        <button class="button quiet" name="action" value="unpublish">Unpublish</button>
+        {% else %}
+        <button class="button" name="action" value="publish">Publish</button>
+        <button class="button quiet" name="action" value="save">Save draft</button>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="panel" data-thumb>
+      <h2 class="panel-title">Thumbnail</h2>
+      <input type="hidden" name="thumb_id" value="{% if let Some(m) = p.thumb %}{{ m.id }}{% endif %}" data-thumb-id>
+      <div class="thumb-slot" data-thumb-preview>
+        {% if let Some(m) = p.thumb %}<img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">{% else %}<p class="hint">No thumbnail yet. Lists show a plain colour block instead.</p>{% endif %}
+      </div>
+      <div class="actions">
+        <button class="button quiet" type="button" data-thumb-choose>Choose image</button>
+        <button class="button quiet" type="button" data-thumb-clear{% if p.thumb.is_none() %} hidden{% endif %}>Remove</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">Tags</h2>
+      <div class="field">
+        <label for="p-tags">Tags</label>
+        <input class="input" id="p-tags" name="tags" value="{{ p.tags_text() }}" maxlength="300" autocapitalize="none">
+        <p class="hint">Separate them with commas: rust, nix, travel. Each one gets its own page listing everything that shares it.</p>
+      </div>
+    </section>
+
+    {% if !p.is_blog() %}
+    <section class="panel">
+      <h2 class="panel-title">Project details</h2>
+      <div class="field"><label for="p-year">Year</label><input class="input" id="p-year" name="year" value="{{ p.year }}" maxlength="20" inputmode="numeric"></div>
+      <div class="field"><label for="p-role">Your role</label><input class="input" id="p-role" name="role" value="{{ p.role }}" maxlength="80"></div>
+      <div class="field"><label for="p-client">Client</label><input class="input" id="p-client" name="client" value="{{ p.client }}" maxlength="80"></div>
+      <div class="field"><label for="p-link">Project link</label><input class="input" id="p-link" name="link" type="url" value="{{ p.link }}" maxlength="300" placeholder="https://"></div>
+    </section>
+    {% endif %}
+
+    <section class="panel" data-attached>
+      <h2 class="panel-title">Photos</h2>
+      <p class="hint">Shown as a gallery under the body, in this order.</p>
+      <input type="hidden" name="media_ids" value="{{ attached_ids }}" data-attached-ids>
+      <ul class="attached-list" data-attached-list>
+        {% for m in attached %}
+        <li data-id="{{ m.id }}">
+          {% if m.is_video() %}<span class="chip">Video</span>{% else %}<img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}">{% endif %}
+          <span class="attached-name">{{ m.original_name }}</span>
+          <span class="row-buttons">
+            <button type="button" data-up aria-label="Up {{ m.original_name }}">Up</button>
+            <button type="button" data-down aria-label="Down {{ m.original_name }}">Down</button>
+            <button type="button" data-drop aria-label="Remove {{ m.original_name }}">Remove</button>
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      <button class="button quiet" type="button" data-attached-add>Add photos</button>
+    </section>
+
+    {% if p.is_blog() %}
+    <section class="panel">
+      <h2 class="panel-title">Comments</h2>
+      <label class="check"><input type="checkbox" name="comments_open" value="1"{% if p.comments_open %} checked{% endif %}> Let readers comment on this post</label>
+    </section>
+    {% endif %}
+
+    {% if !is_new() %}
+    <button class="button danger" type="submit" form="delete-post">Delete this {% if p.is_blog() %}post{% else %}project{% endif %}</button>
+    {% endif %}
+  </aside>
+</form>
+
+{% if !is_new() %}
+<form id="delete-post" method="post" action="/admin/posts/{{ p.id }}/delete" data-confirm="Delete “{{ p.title }}” and its comments? This can't be undone."></form>
+{% endif %}
+{% include "admin/_picker.html" %}
+{% endblock %}

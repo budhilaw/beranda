@@ -1,0 +1,57 @@
+{% extends "admin/base.html" %}
+{% block title %}Gallery{% endblock %}
+{% block content %}
+<header class="slab on-pastel">
+  <h1 class="display slab-title">Gallery</h1>
+  <p class="slab-lead">{% if items.is_empty() %}No photos yet.{% else %}{{ items.len() }} photo{% if items.len() != 1 %}s{% endif %}, in the order visitors see them.{% endif %}</p>
+  <a class="button quiet" href="/gallery">View the gallery</a>
+</header>
+
+<div class="panel upload">
+  <form method="post" action="/admin/gallery/upload" enctype="multipart/form-data" data-upload data-next="/admin/gallery?n=uploaded">
+    <div class="field">
+      <label for="g-file">Add photos</label>
+      <input id="g-file" name="file" type="file" multiple required accept="image/jpeg,image/png,image/webp">
+      <p class="hint">JPEG, PNG or WebP. New photos go to the end; reorder them below.</p>
+    </div>
+    <button class="button" type="submit">Upload to the gallery</button>
+    <p class="hint" data-upload-status role="status" aria-live="polite"></p>
+  </form>
+  <form method="post" action="/admin/gallery/add" data-gallery-add>
+    <input type="hidden" name="media_ids" value="">
+    <button class="button quiet" type="button" data-gallery-pick hidden>Add from your media</button>
+  </form>
+</div>
+
+{% if items.is_empty() %}
+<p class="empty">The gallery is empty. Upload a few photos and they'll show on the Gallery page straight away.</p>
+{% else %}
+<form method="post" action="/admin/gallery">
+  <button class="visually-hidden" type="submit" tabindex="-1">Save captions and order</button>
+  <ol class="gallery-edit">
+    {% for item in items %}
+    <li>
+      <img src="{{ item.media.thumb_url() }}" alt="" width="{{ item.media.thumb_width() }}" height="{{ item.media.thumb_height() }}" loading="lazy">
+      <div class="gallery-fields">
+        <div class="field">
+          <label for="cap-{{ item.id }}">Caption</label>
+          <input class="input" id="cap-{{ item.id }}" name="caption_{{ item.id }}" value="{{ item.caption }}" maxlength="300">
+        </div>
+        <div class="field">
+          <label for="galt-{{ item.id }}">Description for screen readers</label>
+          <input class="input" id="galt-{{ item.id }}" name="alt_{{ item.id }}" value="{{ item.media.alt }}" maxlength="300">
+        </div>
+      </div>
+      <div class="gallery-moves">
+        <button class="button quiet" name="move" value="up:{{ item.id }}"{% if loop.first %} disabled{% endif %}>Move up</button>
+        <button class="button quiet" name="move" value="down:{{ item.id }}"{% if loop.last %} disabled{% endif %}>Move down</button>
+        <button class="button danger" name="remove" value="{{ item.id }}" data-confirm="Take this photo out of the gallery? The file stays in Media.">Remove</button>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  <div class="savebar"><button class="button" type="submit">Save captions and order</button></div>
+</form>
+{% endif %}
+{% include "admin/_picker.html" %}
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head">
+  <p class="meta">Tag</p>
+  <h1 class="display h1">{{ name }}</h1>
+</header>
+<ul class="entries">
+  {% for p in posts %}{% include "_entry.html" %}{% endfor %}
+</ul>
+<p class="back"><a href="/blog">All posts</a></p>
+{% endblock %}

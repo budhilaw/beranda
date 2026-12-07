@@ -1,0 +1,7 @@
+target/
+data/
+.direnv/
+result
+.private/
+.env
+scripts/.seed-cache/

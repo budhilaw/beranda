@@ -1,0 +1,20 @@
+{% extends "admin/base.html" %}
+{% block title %}Two-step code{% endblock %}
+{% block content %}
+<section class="gate">
+  <p class="step-count">Step 2 of 2</p>
+  <h1 class="display h2">Enter your code</h1>
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  <form method="post" action="/admin/login/code" class="stack">
+    <div class="field">
+      <label for="totp">Code from your authenticator app</label>
+      <input class="input code-input" id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required maxlength="20" autofocus>
+      <p class="hint">Six digits.</p>
+    </div>
+    <button class="button" type="submit">Sign in</button>
+  </form>
+  {# Kept away from the input: Bitwarden skips a code field with "recovery" in the text next to it. #}
+  <p class="hint">Lost the phone? A recovery code works in the same box.</p>
+  <p><a href="/admin/login">Start again</a></p>
+</section>
+{% endblock %}

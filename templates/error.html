@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="oops">
+  <p class="display oops-code" aria-hidden="true">{{ code }}</p>
+  <h1 class="display h2">{{ heading }}</h1>
+  <p class="lead">{{ detail }}</p>
+  <p><a class="button" href="/">Back to the home page</a></p>
+</section>
+{% endblock %}

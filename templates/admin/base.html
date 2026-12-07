@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>{% block title %}Admin{% endblock %} | {{ c.site_name }}</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/icon?v={{ c.icon_file }}">
+<link rel="stylesheet" href="{{ c.assets }}/admin.css">
+<script src="{{ c.assets }}/theme.js"></script>
+<script src="{{ c.assets }}/admin.js" defer></script>
+</head>
+<body class="admin sec-{{ c.section }}{% if c.section.is_empty() %} bare{% endif %}"{% if c.video_uploads %} data-video-uploads{% endif %}>
+<a class="skip" href="#main">Skip to content</a>
+{% if !c.section.is_empty() %}
+<header class="rail">
+  <div class="rail-top">
+    <a class="mark" href="/admin">{{ c.site_name }}</a>
+    <button class="rail-toggle" type="button" data-rail-toggle aria-expanded="true" hidden><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="{{ c.assets }}/icons.svg#e-down"></use></svg><span class="visually-hidden" data-rail-label>Hide the menu</span></button>
+  </div>
+  <nav class="rail-nav" aria-label="Admin">
+    <a class="t-home" href="/admin"{% if c.section == "home" %} aria-current="page"{% endif %}>Overview</a>
+    <a class="t-blog" href="/admin/posts?kind=blog"{% if c.section == "blog" %} aria-current="page"{% endif %}>Blog</a>
+    <a class="t-work" href="/admin/posts?kind=work"{% if c.section == "work" %} aria-current="page"{% endif %}>Work</a>
+    <a class="t-gallery" href="/admin/gallery"{% if c.section == "gallery" %} aria-current="page"{% endif %}>Gallery</a>
+    <a class="t-media" href="/admin/media"{% if c.section == "media" %} aria-current="page"{% endif %}>Media</a>
+    <a class="t-comments" href="/admin/comments"{% if c.section == "comments" %} aria-current="page"{% endif %}>Comments{% if c.pending > 0 %} <span class="count">{{ c.pending }}<span class="visually-hidden"> waiting</span></span>{% endif %}</a>
+    <a class="t-settings" href="/admin/settings"{% if c.section == "settings" %} aria-current="page"{% endif %}>Settings</a>
+  </nav>
+  <div class="rail-end">
+    <a href="/">View site</a>
+    <button class="theme-toggle" type="button" data-theme-toggle hidden>Dark theme</button>
+    <form method="post" action="/admin/logout"><button class="linklike" type="submit">Sign out</button></form>
+  </div>
+</header>
+<nav class="tabbar" aria-label="Admin">
+  <a class="t-home" href="/admin"{% if c.section == "home" %} aria-current="page"{% endif %}>Home</a>
+  <a class="t-blog" href="/admin/posts?kind=blog"{% if c.section == "blog" %} aria-current="page"{% endif %}>Blog</a>
+  <a class="t-work" href="/admin/posts?kind=work"{% if c.section == "work" %} aria-current="page"{% endif %}>Work</a>
+  <a class="t-comments" href="/admin/comments"{% if c.section == "comments" %} aria-current="page"{% endif %}>Inbox{% if c.pending > 0 %} <span class="count">{{ c.pending }}<span class="visually-hidden"> comments waiting</span></span>{% endif %}</a>
+  <details class="more"{% if c.section == "gallery" || c.section == "media" || c.section == "settings" %} data-current{% endif %}>
+    <summary>More</summary>
+    <div class="more-sheet">
+      <a class="t-gallery" href="/admin/gallery"{% if c.section == "gallery" %} aria-current="page"{% endif %}>Gallery</a>
+      <a class="t-media" href="/admin/media"{% if c.section == "media" %} aria-current="page"{% endif %}>Media</a>
+      <a class="t-settings" href="/admin/settings"{% if c.section == "settings" %} aria-current="page"{% endif %}>Settings</a>
+      <div class="more-end">
+        <a href="/">View site</a>
+        <button class="theme-toggle" type="button" data-theme-toggle hidden>Dark theme</button>
+        <form method="post" action="/admin/logout"><button class="linklike" type="submit">Sign out</button></form>
+      </div>
+    </div>
+  </details>
+</nav>
+{% endif %}
+<main id="main" class="admin-main">
+{% if let Some(notice) = c.notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

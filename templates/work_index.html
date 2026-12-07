@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head">
+  <h1 class="display h1">Work</h1>
+</header>
+
+{% if items.is_empty() %}
+<p class="empty">No projects published yet. They'll be listed here once the first one goes live.</p>
+{% else %}
+<ul class="tiles wide">
+  {% for p in items %}
+  {% include "_tile.html" %}
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,150 @@
+use crate::{
+    markdown,
+    models::{self, Media},
+    util,
+};
+use r2d2_sqlite::rusqlite::{self, Connection, params};
+use std::collections::HashMap;
+
+pub struct Link {
+    pub label: String,
+    pub url: String,
+}
+
+impl Link {
+    /// Which drawing in the icon sprite stands for this link.
+    pub fn icon(&self) -> &'static str {
+        if self.url.starts_with("mailto:") {
+            return "mail";
+        }
+        let host = self.url.split("//").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or("");
+        match host.trim_start_matches("www.") {
+            "github.com" => "github",
+            "x.com" | "twitter.com" => "x",
+            "instagram.com" => "instagram",
+            "threads.com" | "threads.net" => "threads",
+            "facebook.com" | "fb.com" => "facebook",
+            "linkedin.com" => "linkedin",
+            _ => "link",
+        }
+    }
+}
+
+pub struct Site {
+    pub name: String,
+    pub headline: String,
+    pub intro: String,
+    pub description: String,
+    pub about_md: String,
+    pub about_html: String,
+    pub email: String,
+    pub links_raw: String,
+    pub links: Vec<Link>,
+    pub portrait: Option<Media>,
+    pub icon: Option<Media>,
+    /// The square PNG made from `icon`, served as the browser-tab icon.
+    pub icon_file: String,
+    pub share: Option<Media>,
+    pub utc_offset: i64,
+    /// False while the gallery is empty, which takes its page and nav link away.
+    pub has_gallery: bool,
+    /// Hours between backups to the bucket; zero is off.
+    pub backup_every: i64,
+    /// Days a backup stays in the bucket.
+    pub backup_keep: i64,
+    pub comments_enabled: bool,
+    pub lang: String,
+    pub secret: String,
+}
+
+impl Site {
+    pub fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        let mut map: HashMap<String, String> = conn
+            .prepare("SELECT key, value FROM settings")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut take = |key: &str| map.remove(key).unwrap_or_default();
+
+        let secret = match take("secret") {
+            s if s.is_empty() => {
+                let s = util::random_token();
+                set(conn, "secret", &s)?;
+                s
+            }
+            s => s,
+        };
+        let about_md = take("about");
+        let links_raw = take("links");
+        let mut media = |key: &str| match take(key).parse::<i64>() {
+            Ok(id) => models::media_by_id(conn, id),
+            Err(_) => Ok(None),
+        };
+        let (portrait, icon, share) = (media("portrait_id")?, media("icon_id")?, media("share_id")?);
+        let icon_file = if icon.is_some() { take("icon_file") } else { String::new() };
+        Ok(Self {
+            name: Some(take("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "Untitled site".into()),
+            headline: take("headline"),
+            intro: take("intro"),
+            description: take("description"),
+            about_html: markdown::render(&about_md, &|file| models::image_info(conn, file)),
+            about_md,
+            email: take("email"),
+            links: parse_links(&links_raw),
+            links_raw,
+            portrait,
+            icon_file,
+            icon,
+            share,
+            // Jakarta time (WIB) until the owner picks another offset.
+            utc_offset: take("utc_offset").parse().unwrap_or(420),
+            has_gallery: models::gallery_count(conn)? > 0,
+            backup_every: take("backup_every").parse().unwrap_or(24),
+            backup_keep: take("backup_keep").parse().unwrap_or(30),
+            comments_enabled: take("comments_enabled") != "0",
+            lang: Some(take("lang")).filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
+            secret,
+        })
+    }
+
+    pub fn has_about(&self) -> bool {
+        !self.about_md.trim().is_empty()
+    }
+
+    pub fn offset_label(&self) -> String {
+        let sign = if self.utc_offset < 0 { '-' } else { '+' };
+        let abs = self.utc_offset.abs();
+        format!("{sign}{:02}:{:02}", abs / 60, abs % 60)
+    }
+}
+
+pub fn set(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+/// One link per line, "Label | https://…". Lines that aren't a web or mail link are dropped.
+fn parse_links(raw: &str) -> Vec<Link> {
+    raw.lines()
+        .filter_map(|line| {
+            let (label, url) = line.split_once('|')?;
+            let (label, url) = (label.trim(), url.trim());
+            let ok = url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:");
+            (ok && !label.is_empty()).then(|| Link { label: label.to_string(), url: url.to_string() })
+        })
+        .collect()
+}
+
+pub fn parse_offset(input: &str) -> Option<i64> {
+    let s = input.trim();
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'-' => (-1, &s[1..]),
+        b'+' => (1, &s[1..]),
+        _ => (1, s),
+    };
+    let (h, m) = rest.split_once(':').unwrap_or((rest, "0"));
+    let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+    (h <= 14 && m < 60).then_some(sign * (h * 60 + m))
+}

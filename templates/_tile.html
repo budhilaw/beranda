@@ -1,0 +1,12 @@
+<li class="tile">
+  <a href="{{ p.url() }}">
+    {% if let Some(m) = p.thumb %}
+    <img src="{{ m.thumb_url() }}" alt="{{ m.alt }}" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+    {% else %}
+    <span class="tile-blank display tone-{{ p.tone() }}" aria-hidden="true">{{ p.title }}</span>
+    {% endif %}
+    <span class="tile-title display">{{ p.title }}</span>
+  </a>
+  {% if !p.work_meta().is_empty() %}<p class="meta">{{ p.work_meta() }}</p>{% endif %}
+  {% if !p.summary.is_empty() %}<p class="tile-summary">{{ p.summary }}</p>{% endif %}
+</li>

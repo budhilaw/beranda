@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<article class="post">
+  {% if draft %}<div class="banner draft-bar" role="status"><p>Draft preview. Only you can see this page until it's published.</p><a class="button" href="/admin/posts/{{ p.id }}">Back to the editor</a></div>{% endif %}
+  <header class="post-head">
+    <p class="meta"><time datetime="{{ p.date_iso }}">{{ p.date }}</time> · {{ p.minutes }} min read</p>
+    <h1 class="display h2">{{ p.title }}</h1>
+    {% if !p.summary.is_empty() %}<p class="lead">{{ p.summary }}</p>{% endif %}
+  </header>
+  {% if let Some(m) = p.thumb %}
+  <img class="post-cover" src="{{ m.url() }}" srcset="{{ m.srcset() }}" sizes="(min-width: 78em) 75em, 100vw" alt="{{ m.alt }}" width="{{ m.width }}" height="{{ m.height }}" fetchpriority="high">
+  {% endif %}
+  <div class="prose">{{ p.body_html|safe }}</div>
+  {% include "_media.html" %}
+  {% include "_tags.html" %}
+</article>
+
+<section class="comments" id="comments" aria-labelledby="comments-h">
+  <h2 class="display h3" id="comments-h">{% if comments.is_empty() %}Comments{% else %}{{ comments.len() }} comment{% if comments.len() != 1 %}s{% endif %}{% endif %}</h2>
+
+  {% if sent %}
+  <p class="notice" role="status">Thanks. Your comment is waiting for approval and will show here once it's been read.</p>
+  {% endif %}
+
+  {% if comments.is_empty() %}
+  <p class="quiet-note">{% if accepting %}No comments yet. Yours can be the first.{% else %}No comments on this post.{% endif %}</p>
+  {% else %}
+  <ol class="comment-list">
+    {% for cm in comments %}
+    <li class="comment" id="comment-{{ cm.id }}">
+      <span class="avatar tone-{{ cm.tone() }}" aria-hidden="true">{{ cm.initial() }}</span>
+      <div>
+        <p class="comment-by"><strong>{{ cm.author }}</strong> <time datetime="{{ cm.date_iso }}">{{ cm.date }}</time></p>
+        {% for line in cm.paragraphs() %}<p>{{ line }}</p>{% endfor %}
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+
+  {% if accepting %}
+  <form class="comment-form" method="post" action="{{ p.url() }}#comment-form" id="comment-form" novalidate>
+    <h3 class="form-title">Leave a comment</h3>
+    <p class="quiet-note">Comments are read before they appear. Your email is never shown.</p>
+    <div class="field-pair">
+      <div class="field">
+        <label for="c-name">Name</label>
+        <input class="input" id="c-name" name="name" value="{{ form.name }}" maxlength="60" autocomplete="name" required{% if form.name_error.is_some() %} aria-invalid="true" aria-describedby="c-name-e"{% endif %}>
+        {% if let Some(e) = form.name_error %}<p class="field-error" id="c-name-e">{{ e }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="c-email">Email <span class="optional">(optional)</span></label>
+        <input class="input" id="c-email" name="email" type="email" value="{{ form.email }}" maxlength="120" autocomplete="email"{% if form.email_error.is_some() %} aria-invalid="true" aria-describedby="c-email-e"{% endif %}>
+        {% if let Some(e) = form.email_error %}<p class="field-error" id="c-email-e">{{ e }}</p>{% endif %}
+      </div>
+    </div>
+    <div class="field">
+      <label for="c-body">Comment</label>
+      <textarea class="input" id="c-body" name="body" rows="6" maxlength="4000" required{% if form.body_error.is_some() %} aria-invalid="true" aria-describedby="c-body-e"{% endif %}>{{ form.body }}</textarea>
+      {% if let Some(e) = form.body_error %}<p class="field-error" id="c-body-e">{{ e }}</p>{% endif %}
+    </div>
+    <div class="trap" aria-hidden="true">
+      <label for="c-website">Leave this field empty</label>
+      <input id="c-website" name="website" tabindex="-1" autocomplete="off">
+    </div>
+    <input type="hidden" name="ts" value="{{ form.ts }}">
+    <input type="hidden" name="sig" value="{{ form.sig }}">
+    {% if let Some(key) = turnstile %}{% include "_turnstile.html" %}{% endif %}
+    {% if let Some(e) = form.check_error %}<p class="field-error" role="alert">{{ e }}</p>{% endif %}
+    <button class="button" type="submit">Send comment</button>
+  </form>
+  {% else if !draft %}
+  <p class="quiet-note">Comments are closed on this post.</p>
+  {% endif %}
+</section>
+{% endblock %}

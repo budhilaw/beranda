@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head">
+  <h1 class="display h1">Gallery</h1>
+</header>
+
+<ul class="wall">
+  {% for item in items %}
+  <li id="photo-{{ item.id }}">
+    <figure>
+      <a href="{{ item.media.url() }}" data-lightbox data-caption="{{ item.caption }}" aria-label="View larger: {{ item.label() }}">
+        <img src="{{ item.media.thumb_url() }}" alt="{{ item.media.alt }}" width="{{ item.media.thumb_width() }}" height="{{ item.media.thumb_height() }}" {% if loop.index > 6 %}loading="lazy" {% endif %}decoding="async">
+      </a>
+      {% if !item.caption.is_empty() %}<figcaption>{{ item.caption }}</figcaption>{% endif %}
+    </figure>
+  </li>
+  {% endfor %}
+</ul>
+
+{% endblock %}

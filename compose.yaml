@@ -1,0 +1,47 @@
+services:
+  beranda:
+    build: .
+    image: beranda
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # The public address of the site. Use https:// in production: it turns on
+      # Secure cookies and HSTS.
+      BERANDA_BASE_URL: http://localhost:8080
+      # Set to 1 only behind a reverse proxy you control (Caddy, nginx, Cloudflare).
+      BERANDA_TRUST_PROXY: "0"
+      BERANDA_MAX_UPLOAD_MB: "200"
+      # Where to send a short note when a comment is waiting: a Slack or Discord
+      # incoming webhook, or anything else that takes a JSON POST.
+      # BERANDA_NOTIFY_URL: https://hooks.example.com/your-webhook
+      # Alert e-mails after every sign-in and when an address is blocked.
+      # BERANDA_SMTP_URL: smtps://user:password@smtp.example.com:465
+      # BERANDA_MAIL_FROM: Beranda <alerts@example.com>
+      # Cloudflare Turnstile. With both set, sign-in and comments need the check.
+      # BERANDA_TURNSTILE_SITE_KEY: your-site-key
+      # BERANDA_TURNSTILE_SECRET: your-secret-key
+      # Cloudflare R2 (or other S3-compatible storage). Photos go to a public
+      # bucket, database backups to a private one. Either bucket can be left out.
+      # BERANDA_S3_ENDPOINT: https://ACCOUNT_ID.r2.cloudflarestorage.com
+      # BERANDA_S3_ACCESS_KEY: your-access-key-id
+      # BERANDA_S3_SECRET_KEY: your-secret-access-key
+      # BERANDA_MEDIA_BUCKET: beranda-media
+      # BERANDA_MEDIA_URL: https://media.example.com
+      # BERANDA_BACKUP_BUCKET: beranda-backups
+    volumes:
+      - beranda-data:/data
+      # A host folder for `beranda backup /backups`. Give it to the container's
+      # user first: chown 65532:65532 ./backups
+      # - ./backups:/backups
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Idle use is a few MB. The headroom is for resizing a large photo on upload.
+    mem_limit: 256m
+    pids_limit: 64
+
+volumes:
+  beranda-data:

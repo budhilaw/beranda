@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head">
+  <h1 class="display h1">Search</h1>
+  <form class="search-form" action="/search" role="search">
+    <label class="visually-hidden" for="q">Search posts and projects</label>
+    <input class="input" id="q" name="q" type="search" value="{{ q }}" placeholder="Search posts and projects" maxlength="100"{% if q.is_empty() %} autofocus{% endif %}>
+    <button class="button" type="submit">Search</button>
+  </form>
+</header>
+
+{% if !q.is_empty() %}
+<p class="quiet-note" role="status">{% if hits.is_empty() %}Nothing matches “{{ q }}”. Try fewer words, or part of a word.{% else %}{{ hits.len() }} result{% if hits.len() != 1 %}s{% endif %} for “{{ q }}”.{% endif %}</p>
+{% endif %}
+
+{% if !hits.is_empty() %}
+<ul class="entries">
+  {% for hit in hits %}
+  <li class="entry">
+    <div class="entry-text">
+      <p class="meta">{{ hit.post.kind_label() }} · <time datetime="{{ hit.post.date_iso }}">{{ hit.post.date }}</time></p>
+      <h2 class="display h3"><a href="{{ hit.post.url() }}">{{ hit.post.title }}</a></h2>
+      <p class="snippet">{{ hit.snippet|safe }}</p>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}
