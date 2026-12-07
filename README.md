@@ -43,8 +43,12 @@ first.
   removed. Files can live on disk or in an S3-compatible bucket.
 - **Comments.** Nothing shows until you approve it. A webhook tells you when
   one is waiting.
-- **An admin for one owner.** Argon2id passwords, two-step sign-in, a device
-  list, an activity log and scheduled backups.
+- **An owner and invited authors.** Argon2id passwords, two-step sign-in, a
+  device list, an activity log and scheduled backups. Authors write their own
+  posts and get a page with their name on it; they can't reach your settings.
+- **Found by search and answer engines.** Structured data on every page, a
+  sitemap, `/llms.txt`, and a Markdown copy of each post at its address plus
+  `.md`.
 - **An API for programs.** Scoped, expiring keys and an MCP endpoint, so an
   assistant can draft a post without reaching your password or settings.
 - **Small.** The live site holds about 2 MiB of memory. The Docker image is
@@ -79,7 +83,7 @@ sample posts and photos.
 ## Docs
 
 - [Deploying](docs/deploy.md): Docker, a TLS proxy, buckets and backups
-- [Configuration](docs/configuration.md): environment variables, notifications, sign-in alerts
+- [Configuration](docs/configuration.md): environment variables, e-mail, authors, analytics, notifications
 - [API keys and MCP](docs/api.md): permissions, tools and limits
 - [How it protects itself](docs/security.md)
 - [Development](docs/development.md): tests, layout, measurements and credits
@@ -89,7 +93,8 @@ sample posts and photos.
 - HEIC photos and `.mov` video. Convert to JPEG and MP4 first.
 - Thumbnails cut from video. A video shows the poster image you pick for it.
 - Comment notifications by e-mail. They go to a webhook.
-- More than one author.
+- Roles beyond owner and author. There is no editor who reviews other
+  people's posts.
 - Code highlighting beyond about a dozen languages. Others are shown plain.
 
 ## License

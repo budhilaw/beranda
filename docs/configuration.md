@@ -49,14 +49,103 @@ Signing in is two steps: username or e-mail and password first, then the
 authenticator code on its own page when two-step sign-in is on. Five wrong tries
 from one address block it for 15 minutes.
 
-With `BERANDA_SMTP_URL` and `BERANDA_MAIL_FROM` set, beranda e-mails you after
-every sign-in and when an address gets blocked (at most one block e-mail every
-five minutes). `smtps://` is TLS from the first byte, usually port 465;
-`smtp://host:587?tls=required` is STARTTLS. Settings, Security has a button
-that sends a test.
+With a mail server set, beranda e-mails you after every sign-in and when an
+address gets blocked (at most one block e-mail every five minutes).
 
 With the two Turnstile keys set, the sign-in form and the comment form both
 carry Cloudflare's check and refuse a post without it. That is the one outside
 script on the site, and the content policy only allows it while the keys are
 set. Visitors without JavaScript can't comment then. Create the keys under
 Turnstile in the Cloudflare dashboard, for your domain.
+
+## E-mail
+
+The mail server sends sign-in alerts, password reset links and author
+invitations. Set it in one of two places:
+
+- **Settings, E-mail.** Server, port, TLS or STARTTLS, username, password and
+  the From address. The password is stored in the site's database, so it is
+  also in every backup. The page never shows it again; leave the box empty to
+  keep the saved one. There is no unencrypted option.
+- **The environment.** `BERANDA_SMTP_URL` and `BERANDA_MAIL_FROM`. `smtps://`
+  is TLS from the first byte, usually port 465; `smtp://host:587?tls=required`
+  is STARTTLS. When these are set they win, and the form in Settings is
+  replaced by a note saying so.
+
+Alerts go to the address under Settings, Links, or to `BERANDA_MAIL_TO` when
+that is set. Settings, E-mail has a button that sends a test and shows what
+the server answered if it fails.
+
+## Authors
+
+Settings, Authors adds people who write on the site. Each one gets a link that
+works for seven days and chooses their own password with it. If a mail server
+and their address are set, the link is e-mailed; it is also shown once on the
+page so you can send it yourself.
+
+An author can write, publish, schedule and delete their own blog posts, upload
+media, and change their own profile, password, two-step sign-in and devices.
+Everything else returns 403 for them: Work, the gallery, comments, site
+settings, backups, API keys and other authors.
+
+Each author who has signed in has a page at `/author/<name>` with their photo,
+bio and posts. Once the site has more than one account, posts carry a byline
+that links there. A comment sent from an author's e-mail address shows their
+name as a link to that page with an "Author" tag, and the moderation queue
+warns you about it first, because anyone can type an address into the form.
+
+Removing an author signs them out and moves their posts to the owner.
+
+## A forgotten password
+
+With a mail server set, the sign-in page links to "Forgot your password?". It
+e-mails a link that works once, for an hour, to the address on the account's
+profile. The page answers the same way whether or not the account exists, and
+takes three requests per address every 15 minutes.
+
+Without a mail server, or without an address on the profile, make the link on
+the server:
+
+```sh
+docker compose exec beranda /beranda reset-password <username>
+```
+
+A new password signs every device out. For the owner it also revokes every API
+key. Two-step sign-in stays on, so a stolen inbox alone doesn't open the
+account.
+
+## Scheduling a post
+
+Pick a date in the future under "Publish date" and the button reads
+"Schedule". The post stays out of the site, the feed, the sitemap and search
+until that time, then appears with no further step. The admin's overview lists
+what is waiting.
+
+## Search and answer engines
+
+Nothing to switch on. Every page has a canonical address, Open Graph tags and
+JSON-LD (`WebSite`, `BlogPosting`, `CreativeWork`, `ProfilePage`,
+`BreadcrumbList`). `/sitemap.xml` lists posts, tags and author pages,
+`/feed.xml` is the RSS feed, and `/robots.txt` keeps crawlers out of the admin
+and search results.
+
+For language models, `/llms.txt` is an index of the site in Markdown,
+`/llms-full.txt` holds every post in one file, and each post is also served as
+Markdown at its own address plus `.md`, like `/blog/hello.md`.
+
+Fill in the description under Settings, Site and the links under Settings,
+Links: both end up in the structured data.
+
+## Google Analytics
+
+Paste a measurement ID (`G-…`) under Settings, Site. Public pages then load
+Google's tag, and the content policy on those pages allows it. The admin never
+loads it. Visitors whose browser sends Do Not Track or Global Privacy Control
+are skipped. An empty field turns it off and the stricter policy returns.
+
+## The footer line
+
+Settings, Site has the line shown at the bottom of every page. `{year}` and
+`{name}` are filled in, and `[text](https://…)` makes a link. Anything else is
+shown as typed, HTML included. Left empty, it reads
+"© 2026 Your Name. Built with Beranda." with a link to this project.

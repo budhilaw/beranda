@@ -27,13 +27,16 @@ works once; after that, sign in at `/admin`.
 
 ```sh
 cargo test                # unit tests and the HTTP flows in tests/
+cargo llvm-cov            # the same, with line coverage (needs cargo-llvm-cov)
 cargo clippy --all-targets
 cargo fmt
 cargo audit               # known advisories in the dependency tree
 ```
 
-The same four run on every push in `.github/workflows/ci.yml`, along with a
-build of the Docker image.
+All of these run on every push in `.github/workflows/ci.yml`, along with a
+build of the Docker image. The tests cover 96.7% of lines (7 December 2026);
+what is left is mostly the call to Cloudflare for Turnstile and error paths
+that need a failing disk.
 
 To see the site with something on it, fill a fresh install with sample posts,
 projects, photos and comments:
@@ -62,6 +65,7 @@ src/markdown.rs    Markdown to HTML; src/highlight.rs colours the code blocks
 src/notify.rs      the comment webhook
 src/site.rs        settings, cached in memory
 tests/site.rs      the HTTP flows, run against a throwaway data folder
+tests/cli.rs       the binary itself: commands, environment checks, a clean stop
 templates/         askama templates (admin/ for the admin)
 assets/            CSS, JS, fonts; compiled into the binary
 migrations/        SQL, applied in order at startup
