@@ -558,10 +558,10 @@ async fn download_backup(
     auth::log_event("backup_downloaded", who.ip, "");
     auth::record(&app, &who, "backup_downloaded", if with_media { "Database and media" } else { "Database only" }).await?;
 
-    let served = ServeFile::new(&path).oneshot(axum::http::Request::new(axum::body::Body::empty())).await;
+    let Ok(served) = ServeFile::new(&path).oneshot(axum::http::Request::new(axum::body::Body::empty())).await;
     // The open file keeps its contents until the download ends; the name can go now.
     let _ = std::fs::remove_file(&path);
-    let mut res = served.map_err(|e| AppError::Internal(e.into()))?.into_response();
+    let mut res = served.into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/x-tar"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

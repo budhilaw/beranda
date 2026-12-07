@@ -1,0 +1,28 @@
+# How it protects itself
+
+- One owner account. The password is hashed with Argon2id; sessions are random
+  tokens stored only as SHA-256 hashes, in an `HttpOnly`, `SameSite=Lax` cookie.
+- Two-step sign-in with any authenticator app (TOTP), off until you turn it on
+  under Settings. A code works once. Eight recovery codes cover a lost phone.
+- Settings lists every signed-in device and can sign any of them out.
+- Sign-in allows five wrong attempts per address every 15 minutes, counts wrong
+  two-step codes the same way, and can e-mail you when an address is blocked
+  and after every sign-in.
+- Optional Cloudflare Turnstile on sign-in and comments.
+- API keys are checked before the request body is read, never accepted from
+  a cookie or the address, limited to the permissions ticked, and always expire.
+- Every request that changes something must come from the site's own origin.
+- A strict Content-Security-Policy: no inline scripts or styles, nothing loaded
+  from other hosts except images and video you link to.
+- Uploads are identified by their first bytes, not their name. Photos are
+  re-encoded, so the original file never reaches visitors.
+- Comments are plain text, escaped on output. A hidden field, a signed timestamp
+  and a per-address limit keep most scripts out, and nothing is public until
+  approved.
+- Drafts and future-dated posts return 404 to everyone but the signed-in owner,
+  and stay out of search, tag pages and the feed.
+- A client gets 10 seconds to send its headers and may stall for at most 30
+  seconds mid-upload. At most 512 connections are open at once.
+- Failed and successful sign-ins, lockouts, refused cross-origin requests and
+  password changes each write one line to stderr, starting with a timestamp and
+  `security event=`. `docker compose logs beranda | grep security` shows them.
