@@ -149,3 +149,65 @@ Settings, Site has the line shown at the bottom of every page. `{year}` and
 `{name}` are filled in, and `[text](https://…)` makes a link. Anything else is
 shown as typed, HTML included. Left empty, it reads
 "© 2026 Your Name. Built with Beranda." with a link to this project.
+
+## Posts in two languages
+
+The editor's Language panel says which language a post is in. "Write the
+Indonesian version" (or English, whichever is missing) copies it into a draft in the other language and links the two;
+an existing post can be linked from the same panel. Once both halves are
+published, each page links to the other, both carry `hreflang`, and the
+sitemap lists them as alternates. Lists, the feed and related posts show the
+half written in the site's language, set under Settings, Site.
+
+## Older versions and kept changes
+
+Saving a post whose title, summary or body changed keeps the version it
+replaced, up to 50 per post. "Compare or restore a version" in the editor
+shows what differs line by line. Restoring keeps the text it replaces as a
+version too, so it can be undone.
+
+While you type, the editor stores a copy every ten seconds without touching
+the post. If the tab closes before you save, the editor offers that copy the
+next time you open the post. Saving or discarding removes it. Each account has
+its own.
+
+## Passkeys
+
+Settings, Security has a Passkeys section. Adding one asks for the password
+again, and for a code when two-step sign-in is on. After that, "Sign in with a
+passkey" on the sign-in page is enough: the device checks a fingerprint, face
+or PIN, so no password or code is asked for. An account holds up to ten.
+
+Passkeys are tied to the host in `BERANDA_BASE_URL`. If the site moves to
+another domain, sign in with the password and add them again.
+
+## New posts by e-mail
+
+Needs a mail server (see E-mail above). Turn it on under Settings,
+Subscribers. A form then shows under each blog post, at the foot of the blog
+page and at `/subscribe`.
+
+- An address is added only after its owner opens the link in a confirmation
+  message. Addresses that never confirm are deleted after a week.
+- A blog post is announced once, ten minutes after it goes live, so a quick
+  unpublish to fix a typo sends nothing. A translated pair gets one message
+  with both links. Projects and posts published before the first subscriber
+  are not announced.
+- Every message has an unsubscribe link, and mail programs that show their own
+  unsubscribe button can use it directly. Unsubscribing deletes the address.
+- The owner can see and remove addresses in Settings. Authors and API keys
+  can't.
+
+## Stats
+
+Admin, Stats shows page views and visitors per day, the most read pages and
+the sites that sent readers, for 7, 30 or 90 days. Counting happens on the
+server as a page is served, so there is no script and no cookie.
+
+- Left out: signed-in accounts, programs that name themselves as bots,
+  prefetches, feeds and pages that weren't found.
+- A visitor is told apart by a hash of their address, browser name and a
+  random value that changes every day and exists only in memory. The hash is
+  never written to disk. What the database keeps is totals per day.
+- Counts are kept for 400 days. Untick "Count page views" under Settings,
+  Site to stop.

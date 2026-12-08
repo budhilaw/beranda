@@ -13,6 +13,17 @@
 - Two-step sign-in with any authenticator app (TOTP), off until you turn it on
   under Settings. A code works once. Eight recovery codes cover a lost phone.
 - Settings lists every signed-in device and can sign any of them out.
+- Passkeys (WebAuthn, ES256) are checked against this site's own origin and
+  host, need the device's fingerprint, face or PIN, and each challenge works
+  once for five minutes. A signature counter that goes backwards is refused.
+  Adding one needs the password again, plus a code when two-step sign-in is on.
+  A passkey that fails counts against the same limit as a wrong password.
+- A subscriber's address is stored only after it confirms. Confirm and
+  unsubscribe links carry a token derived from the site's secret, so nothing
+  per-address has to be kept to check them. The form answers the same way
+  whether or not the address was already on the list.
+- Stats store no address, browser name or identifier, only totals per day.
+- API keys cannot reach passkeys, subscribers or stats.
 - Sign-in allows five wrong attempts per address every 15 minutes, counts wrong
   two-step codes the same way, and can e-mail you when an address is blocked
   and after every sign-in.

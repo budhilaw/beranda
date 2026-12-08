@@ -34,7 +34,7 @@ cargo audit               # known advisories in the dependency tree
 ```
 
 All of these run on every push in `.github/workflows/ci.yml`, along with a
-build of the Docker image. The tests cover 96.7% of lines (7 December 2026);
+build of the Docker image. The tests cover 96.6% of lines (8 December 2026);
 what is left is mostly the call to Cloudflare for Turnstile and error paths
 that need a failing disk.
 
@@ -60,6 +60,10 @@ src/auth.rs        sessions, origin check, rate limiter
 src/apikey.rs      API keys: creation, checking, limits
 src/mcp.rs         the /mcp endpoint and its tools
 src/totp.rs        one-time codes for two-step sign-in
+src/webauthn.rs    passkey checks: client data, authenticator data, ES256
+src/subscribe.rs   the subscribe and unsubscribe pages, and announcing new posts
+src/stats.rs       page-view counting and the report behind Admin, Stats
+src/jobs.rs        once-a-minute chores: save counts, announce posts
 src/media.rs       upload streaming, type sniffing, resizing
 src/markdown.rs    Markdown to HTML; src/highlight.rs colours the code blocks
 src/notify.rs      the comment webhook

@@ -38,13 +38,21 @@ first.
 ## What you get
 
 - **Writing.** Blog posts and projects in Markdown or a visual editor, with
-  drafts, scheduling, tags, search and highlighted code.
+  drafts, scheduling, tags, search and highlighted code. The editor keeps what
+  you type every ten seconds, and each save keeps the version before it, so an
+  older one can be compared and put back.
+- **Two languages.** A post can have a twin in English or Indonesian. Readers
+  get a link between the two, search engines get `hreflang`, and lists show
+  the half in the site's own language.
+- **Readers.** Related posts under each article, new posts by e-mail for
+  people who ask for them, and page-view counts that use no cookie and store
+  no address.
 - **Photos.** A gallery, plus uploads resized to three sizes with EXIF and GPS
   removed. Files can live on disk or in an S3-compatible bucket.
 - **Comments.** Nothing shows until you approve it. A webhook tells you when
   one is waiting.
-- **An owner and invited authors.** Argon2id passwords, two-step sign-in, a
-  device list, an activity log and scheduled backups. Authors write their own
+- **An owner and invited authors.** Argon2id passwords, passkeys, two-step
+  sign-in, a device list, an activity log and scheduled backups. Authors write their own
   posts and get a page with their name on it; they can't reach your settings.
 - **Found by search and answer engines.** Structured data on every page, a
   sitemap, `/llms.txt`, and a Markdown copy of each post at its address plus
@@ -93,6 +101,10 @@ sample posts and photos.
 - HEIC photos and `.mov` video. Convert to JPEG and MP4 first.
 - Thumbnails cut from video. A video shows the poster image you pick for it.
 - Comment notifications by e-mail. They go to a webhook.
+- Languages other than English and Indonesian for a post's twin, and a
+  translated interface. Menus and buttons are in English.
+- Passkeys with an algorithm other than ES256. Every current phone, laptop
+  and security key offers it.
 - Roles beyond owner and author. There is no editor who reviews other
   people's posts.
 - Code highlighting beyond about a dozen languages. Others are shown plain.
