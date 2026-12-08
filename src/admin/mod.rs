@@ -2,9 +2,11 @@ mod account;
 mod comments;
 pub(crate) mod gallery;
 mod media;
+mod passkey;
 pub(crate) mod posts;
 mod session;
 mod settings;
+mod stats;
 
 use crate::{
     AppState,
@@ -29,11 +31,13 @@ pub fn routes(upload_limit: usize) -> Router<AppState> {
         .route("/admin", get(dashboard))
         .merge(session::routes())
         .merge(account::routes())
+        .merge(passkey::routes())
         .merge(posts::routes())
         .merge(media::routes())
         .merge(gallery::routes())
         .merge(comments::routes())
         .merge(settings::routes())
+        .merge(stats::routes())
         .merge(uploads)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
 }
@@ -61,6 +65,8 @@ fn notice_text(code: Option<&str>) -> Option<&'static str> {
         "published" => "Published. It's live on the site now.",
         "unpublished" => "Moved back to drafts. It's no longer on the site.",
         "deleted" => "Deleted.",
+        "restored" => "That version is back in the editor and saved. The one it replaced is in the history.",
+        "translation" => "This is a draft copy for the other language. Translate it here, then publish.",
         "uploaded" => "Upload finished.",
         "approved" => "Comment approved. It now shows under the post.",
         "rejected" => "Comment rejected. Readers won't see it.",
@@ -70,9 +76,12 @@ fn notice_text(code: Option<&str>) -> Option<&'static str> {
         "key_revoked" => "Key revoked. It stopped working just now.",
         "revoked" => "Signed out on the other devices.",
         "revoked-one" => "Signed out on that device.",
+        "passkey_added" => "Passkey added. You can sign in with it from now on.",
+        "passkey_removed" => "Passkey removed. It can't sign in here any more.",
         "twostep_off" => "Two-step sign-in is off. Your password is all that's needed now.",
         "backup_started" => "Backup started. This page shows the result when it's done.",
         "backup_running" => "A backup is already going. This page shows the result when it's done.",
+        "subscriber_removed" => "Removed. That address won't get any more posts.",
         "author_removed" => "Author removed. Their posts are now under your name.",
         _ => return None,
     })

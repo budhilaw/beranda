@@ -109,6 +109,10 @@
     </div>
     <label class="check"><input type="checkbox" name="comments_enabled" value="1"{% if s.comments_enabled %} checked{% endif %}> Accept comments on blog posts</label>
     <div class="field">
+      <label class="check"><input type="checkbox" name="stats_on" value="1"{% if s.stats_on %} checked{% endif %}> Count page views</label>
+      <p class="hint">Counted on the server, with no cookie and no script. Nothing about a visitor is stored, only totals per day. The numbers are under <a href="/admin/stats">Stats</a>.</p>
+    </div>
+    <div class="field">
       <label for="s-footer">Footer line</label>
       <input class="input" id="s-footer" name="footer" value="{{ s.footer }}" maxlength="300" placeholder="{{ footer_default }}">
       <p class="hint">The last line of every page. <code>{year}</code> and <code>{name}</code> fill themselves in, and <code>[label](https://address)</code> makes a link. Empty shows the line in grey above.</p>
@@ -413,6 +417,49 @@
     <button class="button quiet" type="submit">Set up two-step sign-in</button>
   </form>
   {% endif %}
+</section>
+
+<section class="panel pane" id="passkeys" aria-labelledby="passkeys-h">
+  <h2 class="panel-title" id="passkeys-h">Passkeys</h2>
+  <p class="hint">A passkey signs you in with your fingerprint, face or device PIN. It takes the place of the password and the two-step code.</p>
+  {% if passkeys.is_empty() %}
+  <p>None yet. Add one from the device you want to sign in with.</p>
+  {% else %}
+  <ul class="list passkey-list">
+    {% for key in passkeys %}
+    <li>
+      <div>
+        <strong>{{ key.name }}</strong>
+        <span class="hint">Added {{ key.added }}. {% if key.used.is_empty() %}Not used yet.{% else %}Last used {{ key.used }}.{% endif %}</span>
+      </div>
+      <form method="post" action="/admin/passkey/{{ key.id }}/remove">
+        <button class="button quiet" type="submit" aria-label="Remove the passkey {{ key.name }}">Remove</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form class="stack" data-passkey-add hidden>
+    <div class="field">
+      <label for="pk-name">Name for this passkey</label>
+      <input class="input" id="pk-name" name="name" maxlength="60" placeholder="Laptop, phone, security key">
+    </div>
+    <div class="field-pair">
+      <div class="field">
+        <label for="pk-pass">Current password</label>
+        <input class="input" id="pk-pass" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      {% if two_step.on %}
+      <div class="field">
+        <label for="pk-code">Code from your authenticator app</label>
+        <input class="input" id="pk-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="11" required>
+      </div>
+      {% endif %}
+    </div>
+    <p class="alert" role="alert" data-passkey-error hidden></p>
+    <button class="button quiet" type="submit">Add a passkey</button>
+  </form>
+  <p class="hint" data-passkey-unsupported>This browser can't make passkeys. Open this page in a current Safari, Chrome, Edge or Firefox to add one.</p>
 </section>
 
 <section class="panel pane" aria-labelledby="guards-h">
@@ -720,6 +767,47 @@
 </section>
 {% endif %}
 
+{% if tab == "subscribers" %}
+<form class="panel pane" method="post" action="/admin/settings">
+  <input type="hidden" name="section" value="subscribers">
+  <div class="pane-head">
+    <h2 class="panel-title">Posts by e-mail</h2>
+    <p class="hint">Readers leave an address, confirm it from their inbox, and get one message for each new blog post. The message goes out ten minutes after a post is live, so there's time to fix a typo or take it back.</p>
+  </div>
+  {% if !mail_ready %}
+  <p class="alert" role="status">There's no mail server yet, so the sign-up form stays hidden. Set one under <a href="/admin/settings?tab=mail">E-mail</a> first.</p>
+  {% endif %}
+  <label class="check"><input type="checkbox" name="subscribe_on" value="1"{% if s.subscribe_on %} checked{% endif %}> Let readers subscribe by e-mail</label>
+  <p class="hint">When this is on, the form shows under each blog post, at the foot of the blog page and at <a href="/subscribe">/subscribe</a>. Turning it off hides the form and stops the messages; the list is kept.</p>
+  <div class="savebar"><button class="button" type="submit">Save</button></div>
+</form>
+<section class="panel pane" aria-labelledby="subs-h">
+  <div class="pane-head">
+    <h2 class="panel-title" id="subs-h">Subscribers</h2>
+    <p class="hint">{{ subscribers.len() }} confirmed{% if subscribers_waiting > 0 %}, {{ subscribers_waiting }} waiting to confirm{% endif %}. Addresses that never confirm are deleted after a week. Backups include this list.</p>
+  </div>
+  {% if subscribers.is_empty() %}
+  <p class="empty">Nobody has subscribed yet. Confirmed addresses show here.</p>
+  {% else %}
+  <table class="grid">
+    <thead><tr><th scope="col">Address</th><th scope="col">Since</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+      {% for sub in subscribers %}
+      <tr>
+        <th scope="row">{{ sub.email }}</th>
+        <td data-label="Since">{{ sub.since }}</td>
+        <td class="grid-act">
+          <form method="post" action="/admin/subscribers/{{ sub.id }}/remove">
+            <button class="button danger" type="submit" data-confirm="Remove {{ sub.email }} from the list?">Remove<span class="visually-hidden"> {{ sub.email }}</span></button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
 {% if tab == "activity" %}
 <section class="panel pane" aria-labelledby="activity-h">
   <div class="pane-head">

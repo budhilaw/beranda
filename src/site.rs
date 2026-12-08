@@ -62,6 +62,10 @@ pub struct Site {
     pub smtp: Smtp,
     /// More than one account, so posts carry a byline.
     pub bylines: bool,
+    /// Page views are counted on the server.
+    pub stats_on: bool,
+    /// Readers can ask for new posts by e-mail. It also needs a mail server.
+    pub subscribe_on: bool,
 }
 
 /// The outgoing mail server as set on the Settings page.
@@ -178,6 +182,8 @@ impl Site {
                 from: take("smtp_from"),
             },
             bylines: models::author_count(conn)? > 1,
+            stats_on: take("stats_on") != "0",
+            subscribe_on: take("subscribe_on") == "1",
         })
     }
 

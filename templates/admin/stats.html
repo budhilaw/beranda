@@ -1,0 +1,69 @@
+{% extends "admin/base.html" %}
+{% block title %}Stats{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1 class="display page-title">Stats</h1>
+  <nav class="spans" aria-label="Period">
+    {% for days in spans %}<a href="/admin/stats?days={{ days }}"{% if *days == span %} aria-current="true"{% endif %}>{{ days }} days</a>{% endfor %}
+  </nav>
+</div>
+
+{% if !on %}
+<p class="alert" role="status">Counting is switched off, so nothing new is added. Turn it back on under <a href="/admin/settings?tab=site">Settings, Site</a>.</p>
+{% endif %}
+
+{% if r.views == 0 %}
+<p class="empty">No views counted in the last {{ span }} days. A view is added each time a visitor opens a public page; your own visits while signed in, search engines and other programs are left out.</p>
+{% else %}
+<section class="stats-top" aria-labelledby="views-h">
+  <dl class="figures">
+    <div><dt id="views-h">Page views</dt><dd>{{ r.views }}</dd></div>
+    <div><dt>Visitors</dt><dd>{{ r.people }}</dd></div>
+  </dl>
+  <p class="hint">Last {{ span }} days. A visitor is counted once a day, so someone who returns on three days counts three times.</p>
+
+  <figure class="chart">
+    <figcaption>Page views per day</figcaption>
+    <div class="chart-plot">
+      <div class="chart-scale" aria-hidden="true"><span>{{ chart.top }}</span><span>{{ chart.middle }}</span><span>0</span></div>
+      <svg viewBox="0 0 720 180" preserveAspectRatio="none" role="img" aria-label="Page views per day for the last {{ span }} days. The busiest day had {{ r.busiest }}. The table below has every day.">
+        <line class="chart-grid" x1="0" x2="720" y1="0.5" y2="0.5"/>
+        <line class="chart-grid" x1="0" x2="720" y1="90" y2="90"/>
+        <line class="chart-base" x1="0" x2="720" y1="179.5" y2="179.5"/>
+        {% for b in chart.bars %}<g class="chart-day"><rect class="chart-hit" x="{{ b.x }}" y="0" width="{{ b.width }}" height="180"/><rect class="chart-bar" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.width }}" height="{{ b.height }}" rx="1.5"/><title>{{ b.tip }}</title></g>{% endfor %}
+      </svg>
+    </div>
+    <div class="chart-dates" aria-hidden="true"><span>{{ chart.first }}</span><span>{{ chart.last }}</span></div>
+  </figure>
+
+  <details class="chart-table">
+    <summary>Show every day as a table</summary>
+    <table>
+      <thead><tr><th scope="col">Day</th><th scope="col" class="num">Views</th><th scope="col" class="num">Visitors</th></tr></thead>
+      <tbody>
+        {% for d in r.days.iter().rev() %}<tr><th scope="row">{{ d.date }}</th><td class="num">{{ d.views }}</td><td class="num">{{ d.people }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </details>
+</section>
+
+<div class="stats-lists">
+  <section aria-labelledby="pages-h">
+    <h2 class="display section-title" id="pages-h">Most read</h2>
+    <ol class="ranked">
+      {% for p in r.pages %}<li><a href="{{ p.path }}">{{ p.title }}</a><span class="num">{{ p.views }}</span></li>{% endfor %}
+    </ol>
+  </section>
+  <section aria-labelledby="refs-h">
+    <h2 class="display section-title" id="refs-h">Where visitors came from</h2>
+    {% if r.referrers.is_empty() %}
+    <p class="over-none">No other site sent a visitor in this period. Visits typed in directly, or from apps that hide where they came from, aren't listed.</p>
+    {% else %}
+    <ol class="ranked">
+      {% for (host, hits) in r.referrers %}<li><span>{{ host }}</span><span class="num">{{ hits }}</span></li>{% endfor %}
+    </ol>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+{% endblock %}

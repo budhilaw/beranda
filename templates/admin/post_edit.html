@@ -6,8 +6,26 @@
   {% if !is_new() %}<a href="{{ p.url() }}">{% if p.is_published() && !p.is_scheduled() %}View on the site{% else %}Preview the draft{% endif %}</a>{% endif %}
 </div>
 {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+{% match kept %}
+{% when Kept::Waiting with (when) %}
+<div class="banner kept-bar" role="status">
+  <p>The editor kept changes from {{ when }} that were never saved.</p>
+  <div class="actions">
+    <a class="button" href="{{ self.autosave_path() }}">Open those changes</a>
+    <button class="button quiet" type="submit" form="discard-kept">Discard them</button>
+  </div>
+</div>
+{% when Kept::Showing with (when) %}
+<div class="banner kept-bar" role="status">
+  <p>This is what the editor kept at {{ when }}. Nothing is saved until you press {% if p.is_published() %}Save changes{% else %}Save draft{% endif %}.</p>
+  <div class="actions">
+    <button class="button quiet" type="submit" form="discard-kept">Discard and go back</button>
+  </div>
+</div>
+{% when Kept::Nothing %}
+{% endmatch %}
 
-<form class="editor" method="post" action="{% if is_new() %}/admin/posts/new{% else %}/admin/posts/{{ p.id }}{% endif %}" data-editor>
+<form class="editor" method="post" action="{% if is_new() %}/admin/posts/new{% else %}/admin/posts/{{ p.id }}{% endif %}" data-editor data-post-id="{{ p.id }}">
   <input type="hidden" name="kind" value="{{ p.kind }}">
   <button class="visually-hidden" type="submit" name="action" value="save" tabindex="-1">Save</button>
   <div class="editor-main">
@@ -86,6 +104,7 @@
       <textarea class="input code" id="p-body" name="body_md" rows="22" spellcheck="true" data-body>{{ p.body_md }}</textarea>
       <div class="write-foot">
         <span data-words></span>
+        <span data-kept role="status"></span>
         <span data-hint-rich hidden>Double-click a picture to describe it. Tables and embeds are edited under Markdown.</span>
         <span data-hint-md>Markdown. A YouTube link on its own line becomes the player. HTML works too.</span>
       </div>
@@ -137,6 +156,45 @@
       </div>
     </section>
 
+    <section class="panel">
+      <h2 class="panel-title">Language</h2>
+      <div class="field">
+        <label for="p-lang">Written in</label>
+        <select class="input" id="p-lang" name="lang">
+          {% for (code, name) in self.langs() %}<option value="{{ code }}"{% if lang == *code %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if is_new() %}
+      <p class="hint">Save the draft first. After that you can add the {{ self.other_lang() }} version.</p>
+      {% else %}
+      <div class="field">
+        <label for="p-twin">{{ self.other_lang() }} version</label>
+        <select class="input" id="p-twin" name="twin_id">
+          <option value="0">None</option>
+          {% for (id, title) in twins %}<option value="{{ id }}"{% if let Some(t) = p.twin %}{% if t.id == *id %} selected{% endif %}{% endif %}>{{ title }}</option>{% endfor %}
+        </select>
+        <p class="hint">Readers of either version get a link to the other, and lists show the pair once.</p>
+      </div>
+      {% if let Some(t) = p.twin %}
+      <a href="/admin/posts/{{ t.id }}">Edit “{{ t.title }}”</a>
+      {% else %}
+      <button class="button quiet" type="submit" form="translate-post">Write the {{ self.other_lang() }} version</button>
+      {% endif %}
+      {% endif %}
+    </section>
+
+    {% if !is_new() %}
+    <section class="panel">
+      <h2 class="panel-title">History</h2>
+      {% if revisions == 0 %}
+      <p class="hint">No older versions yet. Each save that changes the title, summary or body keeps the one before it.</p>
+      {% else %}
+      <p class="hint">{{ revisions }} older version{% if revisions != 1 %}s{% endif %} kept.</p>
+      <a href="/admin/posts/{{ p.id }}/history">Compare or restore a version</a>
+      {% endif %}
+    </section>
+    {% endif %}
+
     {% if !p.is_blog() %}
     <section class="panel">
       <h2 class="panel-title">Project details</h2>
@@ -182,6 +240,11 @@
 
 {% if !is_new() %}
 <form id="delete-post" method="post" action="/admin/posts/{{ p.id }}/delete" data-confirm="Delete “{{ p.title }}” and its comments? This can't be undone."></form>
+<form id="translate-post" method="post" action="/admin/posts/{{ p.id }}/translate"></form>
 {% endif %}
+<form id="discard-kept" method="post" action="/admin/autosave/discard">
+  <input type="hidden" name="post_id" value="{{ p.id }}">
+  <input type="hidden" name="kind" value="{{ p.kind }}">
+</form>
 {% include "admin/_picker.html" %}
 {% endblock %}

@@ -370,12 +370,18 @@ fn event_text(event: &str) -> &'static str {
         "sessions_revoked" => "Signed out other devices",
         "two_step_on" => "Turned on two-step sign-in",
         "two_step_off" => "Turned off two-step sign-in",
+        "passkey_added" => "Added a passkey",
+        "passkey_removed" => "Removed a passkey",
         "settings_saved" => "Saved settings",
         "post_created" => "Created a draft",
         "post_saved" => "Edited",
         "post_published" => "Published",
         "post_unpublished" => "Moved back to drafts",
         "post_deleted" => "Deleted",
+        "post_translated" => "Started a translation",
+        "post_announced" => "E-mailed subscribers about a post",
+        "subscriber_removed" => "Removed a subscriber",
+        "post_restored" => "Restored an older version",
         "comment_approved" => "Approved a comment",
         "comment_rejected" => "Rejected a comment",
         "comment_deleted" => "Deleted a comment",
@@ -483,7 +489,7 @@ impl FromRequestParts<AppState> for ClientIp {
     }
 }
 
-fn client_ip(app: &AppState, headers: &HeaderMap, extensions: &Extensions) -> IpAddr {
+pub fn client_ip(app: &AppState, headers: &HeaderMap, extensions: &Extensions) -> IpAddr {
     let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()).unwrap_or(IpAddr::from([0, 0, 0, 0]));
     if !app.cfg.trust_proxy {
         return peer;
@@ -505,7 +511,8 @@ pub fn log_event(event: &str, ip: IpAddr, detail: &str) {
 
 pub async fn same_origin(State(app): State<AppState>, req: Request, next: Next) -> Response {
     // The API door signs requests with a key in a header and checks the origin itself.
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || req.uri().path() == "/mcp" {
+    // A mail program's unsubscribe button posts with no origin at all; the token in its link is the proof there.
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || matches!(req.uri().path(), "/mcp" | "/unsubscribe") {
         return next.run(req).await;
     }
     let headers = req.headers();

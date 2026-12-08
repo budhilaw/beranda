@@ -7,7 +7,7 @@ use crate::{
     mail, media,
     models::{self, Author},
     site::{self, Site},
-    totp, util, view,
+    subscribe, totp, util, view,
 };
 use askama::Template;
 use axum::{
@@ -39,6 +39,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/admin/authors", post(add_author))
         .route("/admin/authors/{id}/link", post(author_link))
         .route("/admin/authors/{id}/remove", post(remove_author))
+        .route("/admin/subscribers/{id}/remove", post(remove_subscriber))
         .route("/admin/keys", post(create_key))
         .route("/admin/keys/revoke", post(revoke_key))
 }
@@ -105,6 +106,10 @@ struct SettingsPage {
     remote: Remote,
     choices: &'static [(i64, &'static str)],
     keys: Keys,
+    passkeys: Vec<super::passkey::Passkey>,
+    subscribers: Vec<subscribe::Subscriber>,
+    /// Addresses that asked but haven't opened their confirmation link.
+    subscribers_waiting: i64,
     scopes: &'static [(&'static str, &'static str, &'static str)],
     lifetimes: &'static [(i64, &'static str)],
 }
@@ -186,6 +191,7 @@ const TABS: &[(&str, &str, bool)] = &[
     ("security", "Security", false),
     ("devices", "Devices", false),
     ("mail", "E-mail", true),
+    ("subscribers", "Subscribers", true),
     ("activity", "Activity", true),
     ("backup", "Backup", true),
     ("keys", "API keys", true),
@@ -226,6 +232,9 @@ async fn build(
         .await?;
     let s = app.site();
     let pending = secret.filter(|_| !on);
+    let offset = s.utc_offset;
+    let (subscribers, subscribers_waiting) =
+        if tab == "subscribers" && who.owner { app.db.run(move |c| subscribe::listed(c, offset)).await? } else { (Vec::new(), 0) };
     let qr = pending.as_deref().map(|secret| qr_svg(&totp::uri(secret, &me.username, &s.name))).unwrap_or_default();
     Ok(SettingsPage {
         c: chrome(app, who, "settings", notice).await?,
@@ -256,6 +265,9 @@ async fn build(
         } else {
             Keys::default()
         },
+        passkeys: if tab == "security" { super::passkey::listed(app, who.user).await? } else { Vec::new() },
+        subscribers,
+        subscribers_waiting,
         scopes: apikey::SCOPES,
         lifetimes: apikey::LIFETIMES,
     })
@@ -322,6 +334,8 @@ struct SettingsInput {
     #[serde(default)]
     lang: String,
     comments_enabled: Option<String>,
+    stats_on: Option<String>,
+    subscribe_on: Option<String>,
     #[serde(default)]
     ga_id: String,
     #[serde(default)]
@@ -442,11 +456,18 @@ async fn save_settings(
     put("site", "utc_offset", &offset);
     put("site", "lang", &lang);
     put("site", "comments_enabled", comments);
+    // The seed script sends every tab and has never heard of this box; only the Site form can switch counting off.
+    if tab == "site" && !all {
+        put("site", "stats_on", if input.stats_on.is_some() { "1" } else { "0" });
+    }
     put("site", "ga_id", &ga_id);
     put("site", "footer", &input.footer);
     put("icons", "icon_id", &input.icon_id);
     put("icons", "icon_file", &icon_file);
     put("icons", "share_id", &input.share_id);
+    if tab == "subscribers" && !all {
+        pairs.push(("subscribe_on", if input.subscribe_on.is_some() { "1" } else { "0" }.to_string()));
+    }
     if schedule {
         pairs.push(("backup_every", every.unwrap_or(0).to_string()));
         pairs.push(("backup_keep", keep.unwrap_or(30).to_string()));
@@ -479,6 +500,16 @@ async fn save_settings(
     }
     auth::record(&app, &who, "settings_saved", if all { "Everything" } else { label }).await?;
     Ok(Redirect::to(&format!("/admin/settings?tab={tab}&n=saved")).into_response())
+}
+
+async fn remove_subscriber(Owner(who): Owner, State(app): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
+    let gone = app.db.run(move |c| Ok(c.execute("DELETE FROM subscribers WHERE id = ?1", [id])?)).await?;
+    if gone == 0 {
+        return Err(AppError::NotFound);
+    }
+    // The address itself stays out of the activity log.
+    auth::record(&app, &who, "subscriber_removed", "").await?;
+    Ok(Redirect::to("/admin/settings?tab=subscribers&n=subscriber_removed").into_response())
 }
 
 async fn password_ok(app: &AppState, user: i64, given: String) -> Result<bool, AppError> {
@@ -737,7 +768,7 @@ async fn code_ok(app: &AppState, user: i64, code: String) -> Result<bool, AppErr
 }
 
 /// Asks for the password again, and the code when there is one. A session cookie alone can't mint a key.
-async fn confirmed(app: &AppState, who: &Actor, password: String, code: String, step: &str) -> Result<bool, AppError> {
+pub(super) async fn confirmed(app: &AppState, who: &Actor, password: String, code: String, step: &str) -> Result<bool, AppError> {
     if app.limiter.blocked("reauth", who.ip, REAUTH_TRIES, REAUTH_WINDOW) {
         return Err(AppError::TooMany);
     }

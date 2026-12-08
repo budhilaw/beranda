@@ -1,5 +1,9 @@
 use crate::{AppState, util};
-use lettre::{Message, SmtpTransport, Transport, message::header::ContentType, transport::smtp::authentication::Credentials};
+use lettre::{
+    Message, SmtpTransport, Transport,
+    message::header::{ContentType, Header, HeaderName, HeaderValue},
+    transport::smtp::authentication::Credentials,
+};
 use std::{sync::atomic::Ordering, time::Duration};
 
 /// True when a mail server is set, in the environment or on the Settings page.
@@ -32,24 +36,17 @@ pub fn send_now(app: &AppState, subject: &str, body: String) -> Result<(), Strin
 
 /// Sends one plain-text message to any address and waits for the server's answer.
 pub fn send_to(app: &AppState, to: &str, subject: &str, body: String) -> Result<(), String> {
-    let site = app.site();
-    let from = app.cfg.mail.as_ref().map_or(site.smtp.from.as_str(), |m| m.from.as_str());
-    let message = Message::builder()
-        .from(from.parse().map_err(|_| "The From address isn't an e-mail address.")?)
-        .to(to.parse().map_err(|_| "The address to send to isn't valid.")?)
-        .subject(subject)
-        .header(ContentType::TEXT_PLAIN)
-        .body(body)
-        .map_err(|e| e.to_string())?;
+    deliver(app, &transport(app)?, to, subject, body, None)
+}
+
+/// The connection to the mail server. One of these can carry many messages.
+pub fn transport(app: &AppState) -> Result<SmtpTransport, String> {
     let timeout = Some(Duration::from_secs(10));
     if let Some(mail) = &app.cfg.mail {
-        // The URL carries the password, so errors that quote it are cut down to the server's reply.
-        let mailer = SmtpTransport::from_url(&mail.smtp_url)
-            .map_err(|_| "BERANDA_SMTP_URL isn't a valid smtp:// or smtps:// address.")?
-            .timeout(timeout)
-            .build();
-        return mailer.send(&message).map(|_| ()).map_err(|e| e.to_string().replace(&mail.smtp_url, "[smtp url]"));
+        let builder = SmtpTransport::from_url(&mail.smtp_url).map_err(|_| "BERANDA_SMTP_URL isn't a valid smtp:// or smtps:// address.")?;
+        return Ok(builder.timeout(timeout).build());
     }
+    let site = app.site();
     let smtp = &site.smtp;
     if !smtp.ready() {
         return Err("E-mail isn't set up.".into());
@@ -61,9 +58,67 @@ pub fn send_to(app: &AppState, to: &str, subject: &str, body: String) -> Result<
     if !smtp.username.is_empty() {
         builder = builder.credentials(Credentials::new(smtp.username.clone(), smtp.password.clone()));
     }
-    builder.build().send(&message).map(|_| ()).map_err(|e| {
-        let said = e.to_string();
-        if smtp.password.is_empty() { said } else { said.replace(&smtp.password, "[password]") }
+    Ok(builder.build())
+}
+
+/// Tells a mail program where its own "unsubscribe" button should go.
+#[derive(Clone)]
+struct ListUnsubscribe(String);
+
+impl Header for ListUnsubscribe {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("List-Unsubscribe")
+    }
+
+    fn parse(s: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self(s.to_string()))
+    }
+
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
+/// Lets that button work with one press, without opening a page.
+#[derive(Clone)]
+struct ListUnsubscribePost;
+
+impl Header for ListUnsubscribePost {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("List-Unsubscribe-Post")
+    }
+
+    fn parse(_: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self)
+    }
+
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), "List-Unsubscribe=One-Click".to_string())
+    }
+}
+
+/// Sends one message over a connection already made. `leave` is a subscriber's own unsubscribe link.
+pub fn deliver(app: &AppState, mailer: &SmtpTransport, to: &str, subject: &str, body: String, leave: Option<&str>) -> Result<(), String> {
+    let site = app.site();
+    let from = app.cfg.mail.as_ref().map_or(site.smtp.from.as_str(), |m| m.from.as_str());
+    let mut builder = Message::builder()
+        .from(from.parse().map_err(|_| "The From address isn't an e-mail address.")?)
+        .to(to.parse().map_err(|_| "The address to send to isn't valid.")?)
+        .subject(subject);
+    if let Some(link) = leave {
+        builder = builder.header(ListUnsubscribe(format!("<{link}>"))).header(ListUnsubscribePost);
+    }
+    let message = builder.header(ContentType::TEXT_PLAIN).body(body).map_err(|e| e.to_string())?;
+    mailer.send(&message).map(|_| ()).map_err(|e| {
+        // The server's address and password can both sit in an error; neither belongs in a log or on a page.
+        let mut said = e.to_string();
+        if let Some(mail) = &app.cfg.mail {
+            said = said.replace(&mail.smtp_url, "[smtp url]");
+        }
+        if !site.smtp.password.is_empty() {
+            said = said.replace(&site.smtp.password, "[password]");
+        }
+        said
     })
 }
 
@@ -127,6 +182,18 @@ pub fn key_made(app: &AppState, ip: std::net::IpAddr, device: &str, name: &str, 
         when(app)
     );
     send(app, format!("New API key on {}", app.site().name), body);
+}
+
+pub fn passkey_added(app: &AppState, ip: std::net::IpAddr, device: &str, account: &str, name: &str) {
+    let base = &app.cfg.base_url;
+    let body = format!(
+        "A passkey was just added on {base}/admin. It can sign in to this account without the password.\n\n\
+         Account: {account}\nPasskey: {name}\nAdded from: {device}, {ip}\nTime: {}\n\n\
+         If this was you, there's nothing to do.\n\
+         If it wasn't, remove the passkey and change that account's password:\n{base}/admin/settings?tab=security\n",
+        when(app)
+    );
+    send(app, format!("New passkey on {}", app.site().name), body);
 }
 
 /// Shares the five-minute gap with sign-in blocks, for the same reason.

@@ -39,6 +39,12 @@ pub struct Chrome {
     pub ga: String,
     pub prev: Option<String>,
     pub next: Option<String>,
+    /// The page's language: the site's, or a post's own.
+    pub lang: String,
+    /// The same page in each language it exists in, for `hreflang`. Empty when there is one version.
+    pub alternates: Vec<(String, String)>,
+    /// The sign-up form's hidden fields, when readers can subscribe by e-mail.
+    pub subscribe: Option<crate::subscribe::Stamp>,
 }
 
 impl Chrome {
@@ -59,6 +65,9 @@ impl Chrome {
             ga: site.ga_id.clone(),
             prev: None,
             next: None,
+            lang: site.lang.clone(),
+            alternates: Vec::new(),
+            subscribe: crate::subscribe::stamp(app),
             assets: app.assets.base.clone(),
             base_url: app.cfg.base_url.clone(),
             nav,

@@ -410,6 +410,105 @@
     commit();
   });
 
+  function toBytes(text) {
+    var raw = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, function (ch) { return ch.charCodeAt(0); });
+  }
+
+  function toText(buffer) {
+    var raw = "";
+    new Uint8Array(buffer).forEach(function (b) { raw += String.fromCharCode(b); });
+    return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function ask(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(data.error || "That didn't work. Try again.");
+        return data;
+      });
+    });
+  }
+
+  // The browser throws NotAllowedError both when the person cancels and when it times out.
+  function passkeyProblem(err) {
+    if (err && err.name === "NotAllowedError") return "Nothing was confirmed on this device. Try again when you're ready.";
+    if (err && err.name === "InvalidStateError") return "This device already has a passkey for this account.";
+    return (err && err.message) || "That didn't work. Try again.";
+  }
+
+  var canPasskey = !!(window.PublicKeyCredential && navigator.credentials);
+
+  var signin = document.querySelector("[data-passkey-login]");
+  if (signin && canPasskey) {
+    var signinButton = signin.querySelector("button");
+    var signinStatus = signin.querySelector("[data-passkey-status]");
+    signin.hidden = false;
+    signinButton.addEventListener("click", function () {
+      signinButton.disabled = true;
+      signinStatus.textContent = "Waiting for your device…";
+      ask("/admin/passkey/login/options", {})
+        .then(function (o) {
+          return navigator.credentials.get({
+            publicKey: { challenge: toBytes(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout }
+          });
+        })
+        .then(function (made) {
+          return ask("/admin/passkey/login", {
+            id: made.id,
+            clientDataJSON: toText(made.response.clientDataJSON),
+            authenticatorData: toText(made.response.authenticatorData),
+            signature: toText(made.response.signature)
+          });
+        })
+        .then(function (done) { location.assign(done.to); })
+        .catch(function (err) {
+          signinStatus.textContent = passkeyProblem(err);
+          signinButton.disabled = false;
+        });
+    });
+  }
+
+  var adding = document.querySelector("[data-passkey-add]");
+  if (adding && canPasskey) {
+    var addButton = adding.querySelector("button");
+    var addError = adding.querySelector("[data-passkey-error]");
+    adding.hidden = false;
+    document.querySelector("[data-passkey-unsupported]").hidden = true;
+    adding.addEventListener("submit", function (event) {
+      event.preventDefault();
+      addButton.disabled = true;
+      addError.hidden = true;
+      var code = adding.elements.code;
+      ask("/admin/passkey/register/options", { password: adding.elements.password.value, code: code ? code.value : "" })
+        .then(function (o) {
+          o.challenge = toBytes(o.challenge);
+          o.user.id = toBytes(o.user.id);
+          o.excludeCredentials.forEach(function (c) { c.id = toBytes(c.id); });
+          return navigator.credentials.create({ publicKey: o });
+        })
+        .then(function (made) {
+          if (!made.response.getAuthenticatorData) throw new Error("This browser is too old to add a passkey here.");
+          return ask("/admin/passkey/register", {
+            name: adding.elements.name.value,
+            clientDataJSON: toText(made.response.clientDataJSON),
+            authenticatorData: toText(made.response.getAuthenticatorData())
+          });
+        })
+        .then(function (done) { location.assign(done.to); })
+        .catch(function (err) {
+          addError.textContent = passkeyProblem(err);
+          addError.hidden = false;
+          addButton.disabled = false;
+        });
+    });
+  }
+
   var editor = document.querySelector("[data-editor]");
   if (!editor) return;
   var body = editor.querySelector("[data-body]");
@@ -1078,6 +1177,36 @@
     marks();
   });
   editor.addEventListener("submit", sync, true);
+
+  // A copy of the text goes to the server while typing, apart from the post, so a closed tab loses nothing.
+  var keptNote = editor.querySelector("[data-kept]");
+  var leaving = false;
+  function typed() {
+    sync();
+    return new URLSearchParams({
+      post_id: editor.dataset.postId || "0",
+      kind: editor.elements.kind.value,
+      title: editor.elements.title.value,
+      summary: editor.elements.summary.value,
+      body_md: body.value
+    });
+  }
+  var lastKept = typed().toString();
+  editor.addEventListener("submit", function () { leaving = true; });
+  setInterval(function () {
+    var now = typed();
+    var text = now.toString();
+    if (leaving || text === lastKept || !(now.get("title") || now.get("body_md"))) return;
+    fetch("/admin/autosave", { method: "POST", body: now, headers: { Accept: "application/json" } })
+      .then(function (res) { return res.ok ? res.json() : Promise.reject(); })
+      .then(function (reply) {
+        lastKept = text;
+        keptNote.textContent = "Copy kept at " + reply.kept + ".";
+      })
+      .catch(function () {
+        keptNote.textContent = "Couldn't keep a copy just now. Save to be safe.";
+      });
+  }, 10000);
   document.addEventListener("keydown", function (event) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();

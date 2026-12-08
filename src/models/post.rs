@@ -7,10 +7,51 @@ use r2d2_sqlite::rusqlite::{self, Connection, OptionalExtension, Row, params};
 
 const POST_COLS: &str = "p.id, p.kind, p.slug, p.title, p.summary, p.status, p.published_at, p.role, p.client, p.year, p.link, \
      p.comments_open, p.updated_at, (SELECT group_concat(t.name, char(31) ORDER BY t.name) FROM post_tags t WHERE t.post_id = p.id), \
-     p.author_id, coalesce(u.name, ''), coalesce(u.slug, '')";
-const POST_WIDTH: usize = 17;
+     p.author_id, coalesce(u.name, ''), coalesce(u.slug, ''), p.lang, \
+     (SELECT t.id || char(31) || t.lang || char(31) || t.kind || char(31) || t.slug || char(31) || \
+      (t.status = 'published' AND t.published_at <= CAST(strftime('%s', 'now') AS INTEGER)) || char(31) || t.title \
+      FROM posts t WHERE t.id = p.twin_id)";
+const POST_WIDTH: usize = 19;
 const POST_FROM: &str = "posts p LEFT JOIN users u ON u.id = p.author_id LEFT JOIN media m ON m.id = p.thumb_id";
 const LIVE: &str = "p.status = 'published' AND p.published_at <= ?1";
+/// True for the half of a translated pair that lists leave out: the one not in the site's
+/// language, or the newer one when neither is. `?1` is now and `?2` the site's language.
+pub const SECOND_HALF: &str = "EXISTS (SELECT 1 FROM posts t WHERE t.id = p.twin_id AND t.status = 'published' AND t.published_at <= ?1 \
+     AND p.lang NOT IN ('', ?2) AND (t.lang IN ('', ?2) OR t.id < p.id))";
+
+/// The languages a post can be written in.
+pub const LANGS: [(&str, &str); 2] = [("en", "English"), ("id", "Bahasa Indonesia")];
+
+pub fn lang_name(code: &str) -> &'static str {
+    LANGS.iter().find(|l| l.0 == code).map_or("English", |l| l.1)
+}
+
+/// The two-letter code posts are compared by: "en-GB" and "EN" both count as "en".
+pub fn lang_code(tag: &str) -> String {
+    tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// The same post in the other language.
+#[derive(Clone)]
+pub struct Twin {
+    pub id: i64,
+    pub lang: String,
+    pub kind: String,
+    pub slug: String,
+    pub title: String,
+    pub live: bool,
+}
+
+impl Twin {
+    pub fn url(&self) -> String {
+        format!("/{}/{}", self.kind, self.slug)
+    }
+
+    /// The link to this version, written in its own language.
+    pub fn invitation(&self) -> &'static str {
+        if self.lang == "id" { "Baca dalam Bahasa Indonesia" } else { "Read in English" }
+    }
+}
 
 #[derive(Clone)]
 pub struct Tag {
@@ -52,6 +93,9 @@ pub struct Post {
     pub author_id: i64,
     pub author_name: String,
     pub author_slug: String,
+    /// "en" or "id"; empty on posts written before languages were kept, which follow the site.
+    pub lang: String,
+    pub twin: Option<Twin>,
     pub thumb: Option<Media>,
     pub date: String,
     pub date_iso: String,
@@ -82,6 +126,18 @@ impl Post {
             author_id: row.get(14)?,
             author_name: row.get(15)?,
             author_slug: row.get(16)?,
+            lang: row.get(17)?,
+            twin: row.get::<_, Option<String>>(18)?.and_then(|t| {
+                let mut f = t.splitn(6, '\u{1f}');
+                Some(Twin {
+                    id: f.next()?.parse().ok()?,
+                    lang: f.next()?.to_string(),
+                    kind: f.next()?.to_string(),
+                    slug: f.next()?.to_string(),
+                    live: f.next()? == "1",
+                    title: f.next()?.to_string(),
+                })
+            }),
             body_md: if with_body { row.get(POST_WIDTH)? } else { String::new() },
             body_html: if with_body { row.get(POST_WIDTH + 1)? } else { String::new() },
             thumb: Media::from_row(row, media_at)?,
@@ -131,6 +187,16 @@ impl Post {
         }
     }
 
+    /// The language this post is in, given the site's.
+    pub fn language(&self, site: &str) -> String {
+        if self.lang.is_empty() { lang_code(site) } else { self.lang.clone() }
+    }
+
+    /// The other language's version, once readers can open it.
+    pub fn live_twin(&self) -> Option<&Twin> {
+        self.twin.as_ref().filter(|t| t.live)
+    }
+
     pub fn tone(&self) -> &'static str {
         TONES[self.id.rem_euclid(5) as usize]
     }
@@ -159,13 +225,34 @@ fn listing(conn: &Connection, tail: &str, args: &[&dyn rusqlite::ToSql], offset:
     rows.map(|p| p.map(|p| p.dated(offset))).collect()
 }
 
-pub fn published(conn: &Connection, kind: &str, limit: i64, skip: i64, offset: i64) -> rusqlite::Result<Vec<Post>> {
-    let tail = format!("WHERE {LIVE} AND p.kind = ?2 ORDER BY p.published_at DESC, p.id DESC LIMIT ?3 OFFSET ?4");
-    listing(conn, &tail, params![util::now(), kind, limit, skip], offset)
+/// Live posts of one kind, newest first. A translated pair is listed once, in the site's language.
+pub fn published(conn: &Connection, kind: &str, lang: &str, limit: i64, skip: i64, offset: i64) -> rusqlite::Result<Vec<Post>> {
+    let tail = format!("WHERE {LIVE} AND NOT {SECOND_HALF} AND p.kind = ?3 ORDER BY p.published_at DESC, p.id DESC LIMIT ?4 OFFSET ?5");
+    listing(conn, &tail, params![util::now(), lang_code(lang), kind, limit, skip], offset)
 }
 
-pub fn published_count(conn: &Connection, kind: &str) -> rusqlite::Result<i64> {
-    conn.query_row(&format!("SELECT count(*) FROM posts p WHERE {LIVE} AND p.kind = ?2"), params![util::now(), kind], |r| r.get(0))
+pub fn published_count(conn: &Connection, kind: &str, lang: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        &format!("SELECT count(*) FROM posts p WHERE {LIVE} AND NOT {SECOND_HALF} AND p.kind = ?3"),
+        params![util::now(), lang_code(lang), kind],
+        |r| r.get(0),
+    )
+}
+
+/// Up to three live posts to read next: those sharing the most tags, in the same language.
+/// The flag is false when nothing shares a tag and the newest posts stand in.
+pub fn related(conn: &Connection, post: &Post, lang: &str, offset: i64) -> rusqlite::Result<(Vec<Post>, bool)> {
+    const SHARED: &str = "(SELECT count(*) FROM post_tags a JOIN post_tags b ON b.slug = a.slug WHERE a.post_id = p.id AND b.post_id = ?3)";
+    let same = "p.kind = ?2 AND p.id <> ?3 AND p.id IS NOT ?4 AND CASE p.lang WHEN '' THEN ?5 ELSE p.lang END = ?6";
+    let twin = post.twin.as_ref().map(|t| t.id);
+    let args = params![util::now(), post.kind, post.id, twin, lang_code(lang), post.language(lang)];
+    let tail = format!("WHERE {LIVE} AND {same} AND {SHARED} > 0 ORDER BY {SHARED} DESC, p.published_at DESC, p.id DESC LIMIT 3");
+    let by_tag = listing(conn, &tail, args, offset)?;
+    if !by_tag.is_empty() {
+        return Ok((by_tag, true));
+    }
+    let tail = format!("WHERE {LIVE} AND {same} ORDER BY p.published_at DESC, p.id DESC LIMIT 3");
+    Ok((listing(conn, &tail, args, offset)?, false))
 }
 
 pub fn published_tagged(conn: &Connection, tag: &str, offset: i64) -> rusqlite::Result<Vec<Post>> {

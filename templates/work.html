@@ -3,6 +3,7 @@
 <article class="post work">
   {% if draft %}<div class="banner draft-bar" role="status"><p>Draft preview. Only you can see this page until it's published.</p><a class="button" href="/admin/posts/{{ p.id }}">Back to the editor</a></div>{% endif %}
   <header class="post-head">
+    {% if let Some(t) = p.live_twin() %}<p class="meta"><a href="{{ t.url() }}" hreflang="{{ t.lang }}" lang="{{ t.lang }}">{{ t.invitation() }}</a></p>{% endif %}
     <h1 class="display h1">{{ p.title }}</h1>
     {% if !p.summary.is_empty() %}<p class="lead">{{ p.summary }}</p>{% endif %}
   </header>
@@ -20,6 +21,7 @@
   <div class="prose">{{ p.body_html|safe }}</div>
   {% include "_media.html" %}
   {% include "_tags.html" %}
-  <p class="back"><a href="/work">All work</a></p>
 </article>
+{% include "_related.html" %}
+<p class="back"><a href="/work">All work</a></p>
 {% endblock %}

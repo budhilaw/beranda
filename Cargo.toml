@@ -17,6 +17,7 @@ hyper = { version = "1.13.0", default-features = false, features = ["server", "h
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio", "service", "server-graceful"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "rustls", "ring", "webpki-roots"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 qrcode = { version = "0.15.0", default-features = false }
 r2d2 = "0.8.10"

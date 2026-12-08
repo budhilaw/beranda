@@ -1,0 +1,64 @@
+{% extends "admin/base.html" %}
+{% block title %}History of {{ p.title }}{% endblock %}
+{% block content %}
+<div class="head-row">
+  <h1 class="display section-title">History</h1>
+  <a href="/admin/posts/{{ p.id }}">Back to the editor</a>
+</div>
+<p class="history-of">{{ p.title }}</p>
+
+{% if revisions.is_empty() %}
+<p class="empty">No older versions yet. Each save that changes the title, summary or body keeps the one before it, up to 50.</p>
+{% else %}
+<div class="history">
+  <nav class="history-list" aria-label="Older versions">
+    <ol>
+      {% for r in revisions %}
+      <li>
+        <a href="/admin/posts/{{ p.id }}/history?rev={{ r.id }}"{% if let Some(s) = shown %}{% if s.id == r.id %} aria-current="true"{% endif %}{% endif %}>
+          <time datetime="{{ r.when_iso }}">{{ r.when }}</time>
+          <span class="hint">{% if !r.who.is_empty() %}{{ r.who }} · {% endif %}{{ r.words }} word{% if r.words != 1 %}s{% endif %}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+  </nav>
+
+  {% if let Some(s) = shown %}
+  <section class="history-view" aria-labelledby="history-h">
+    <div class="history-head">
+      <div>
+        <h2 class="panel-title" id="history-h">Version from {{ s.when }}</h2>
+        <p class="hint">{% if !s.who.is_empty() %}Saved by {{ s.who }}. {% endif %}Compared with the post as it is now{% if s.lines.is_some() %}: {{ s.added }} line{% if s.added != 1 %}s{% endif %} added since, {{ s.removed }} removed{% endif %}.</p>
+      </div>
+      <form method="post" action="/admin/posts/{{ p.id }}/restore" data-confirm="Put this version back? The current text is kept in the history, so you can return to it.">
+        <input type="hidden" name="rev" value="{{ s.id }}">
+        <button class="button" type="submit">Restore this version</button>
+      </form>
+    </div>
+
+    {% if let Some((old, new)) = s.title %}
+    <dl class="history-field"><dt>Title then</dt><dd><del>{{ old }}</del></dd><dt>Title now</dt><dd><ins>{{ new }}</ins></dd></dl>
+    {% endif %}
+    {% if let Some((old, new)) = s.summary %}
+    <dl class="history-field"><dt>Summary then</dt><dd>{% if old.is_empty() %}<span class="hint">Empty</span>{% else %}<del>{{ old }}</del>{% endif %}</dd><dt>Summary now</dt><dd>{% if new.is_empty() %}<span class="hint">Empty</span>{% else %}<ins>{{ new }}</ins>{% endif %}</dd></dl>
+    {% endif %}
+
+    {% if let Some(lines) = s.lines %}
+    {% if s.added == 0 && s.removed == 0 %}
+    <p class="hint">The body is the same in both.</p>
+    {% else %}
+    <p class="hint diff-key"><span><del>Red, with a minus</del>: only in this older version.</span> <span><ins>Green, with a plus</ins>: added since.</span></p>
+    <div class="diff" role="group" aria-label="Body, compared line by line" tabindex="0">
+      {% for line in lines %}{% if line.kind == '+' %}<ins><span class="visually-hidden">Added: </span>{{ line.text }}</ins>{% else if line.kind == '-' %}<del><span class="visually-hidden">Removed: </span>{{ line.text }}</del>{% else %}<span>{{ line.text }}</span>{% endif %}{% endfor %}
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="hint">This post is too long to compare line by line. Here is the body of the older version.</p>
+    <pre class="diff plain" tabindex="0">{{ s.old_body }}</pre>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

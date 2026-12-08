@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="narrow">
+{% match state %}
+{% when State_::Form %}
+  <header class="page-head"><h1 class="display h1">Subscribe</h1></header>
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  {% if let Some(stamp) = c.subscribe %}
+  <form class="subscribe" method="post" action="/subscribe">
+    <p class="quiet-note">One message when a post is published, nothing else. Every message has a link to stop.</p>
+    <div class="subscribe-row">
+      <div class="field">
+        <label for="sub-email">E-mail address</label>
+        <input class="input" id="sub-email" name="email" type="email" value="{{ email }}" maxlength="120" autocomplete="email" required{% if error.is_some() %} aria-invalid="true"{% endif %}>
+      </div>
+      <button class="button" type="submit">Subscribe</button>
+    </div>
+    <div class="trap" aria-hidden="true">
+      <label for="sub-website">Leave this field empty</label>
+      <input id="sub-website" name="website" tabindex="-1" autocomplete="off">
+    </div>
+    <input type="hidden" name="ts" value="{{ stamp.ts }}">
+    <input type="hidden" name="sig" value="{{ stamp.sig }}">
+  </form>
+  {% endif %}
+  <p class="quiet-note">Prefer a feed reader? The <a href="/feed.xml">RSS feed</a> carries the same posts.</p>
+{% when State_::Sent %}
+  <header class="page-head"><h1 class="display h1">Check your inbox</h1></header>
+  <p class="notice" role="status">A message with a confirmation link is on its way. You're subscribed once you open that link.</p>
+  <p class="quiet-note">Nothing after a few minutes? Look in the spam folder. If you were already subscribed, no new message is sent.</p>
+  <p class="back"><a href="/blog">Back to the blog</a></p>
+{% when State_::Confirmed %}
+  <header class="page-head"><h1 class="display h1">You're subscribed</h1></header>
+  <p class="notice" role="status">New posts will arrive by e-mail from now on.</p>
+  <p class="back"><a href="/blog">Read the blog</a></p>
+{% when State_::Leaving with { id, t } %}
+  <header class="page-head"><h1 class="display h1">Stop the e-mails?</h1></header>
+  <p>This removes <strong>{{ email }}</strong> from the list. No more posts will be sent to it.</p>
+  <form method="post" action="/unsubscribe">
+    <input type="hidden" name="id" value="{{ id }}">
+    <input type="hidden" name="t" value="{{ t }}">
+    <button class="button" type="submit">Unsubscribe</button>
+  </form>
+  <p class="back"><a href="/">Keep the subscription</a></p>
+{% when State_::Left %}
+  <header class="page-head"><h1 class="display h1">You're unsubscribed</h1></header>
+  <p class="notice" role="status">That address is off the list and has been deleted.</p>
+  <p class="back"><a href="/">Back to the site</a></p>
+{% when State_::BadLink %}
+  <header class="page-head"><h1 class="display h1">That link didn't work</h1></header>
+  <p class="alert" role="alert">The confirmation link is incomplete or more than a week old.</p>
+  {% if c.subscribe.is_some() %}<p><a href="/subscribe">Ask for a new one</a></p>{% endif %}
+{% endmatch %}
+</section>
+{% endblock %}

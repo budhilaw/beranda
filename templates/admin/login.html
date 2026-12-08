@@ -20,6 +20,12 @@
     {% if let Some(key) = turnstile %}{% include "_turnstile.html" %}{% endif %}
     <button class="button" type="submit">Continue</button>
   </form>
+  {% if passkeys %}
+  <div class="passkey-signin" data-passkey-login hidden>
+    <button class="button quiet" type="button">Sign in with a passkey</button>
+    <p class="hint" role="status" data-passkey-status></p>
+  </div>
+  {% endif %}
   <p><a href="/admin/forgot">Forgot your password?</a></p>
   {% endif %}
   <p><a href="/">Back to the site</a></p>

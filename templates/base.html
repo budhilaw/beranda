@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ c.site.lang }}">
+<html lang="{{ c.lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,7 +11,7 @@
 {% if !c.description.is_empty() %}<meta property="og:description" content="{{ c.description }}">{% endif %}
 {% if !c.path.is_empty() %}<meta property="og:url" content="{{ c.base_url }}{{ c.path }}">{% endif %}
 <meta property="og:type" content="{{ c.og_type }}">
-<meta property="og:locale" content="{{ c.site.lang }}">
+<meta property="og:locale" content="{{ c.lang }}">
 {% if c.noindex %}<meta name="robots" content="noindex, follow">{% else %}<meta name="robots" content="max-image-preview:large, max-snippet:-1">{% endif %}
 {% if let Some((name, url)) = c.author %}<meta name="author" content="{{ name }}">
 <meta property="article:author" content="{{ url }}">{% endif %}
@@ -20,7 +20,8 @@
 {% for tag in c.tags %}<meta property="article:tag" content="{{ tag }}">
 {% endfor %}{% if let Some(url) = c.prev %}<link rel="prev" href="{{ url }}">{% endif %}
 {% if let Some(url) = c.next %}<link rel="next" href="{{ url }}">{% endif %}
-{% if let Some(url) = c.markdown %}<link rel="alternate" type="text/markdown" href="{{ url }}">{% endif %}
+{% for (lang, url) in c.alternates %}<link rel="alternate" hreflang="{{ lang }}" href="{{ url }}">
+{% endfor %}{% if let Some(url) = c.markdown %}<link rel="alternate" type="text/markdown" href="{{ url }}">{% endif %}
 {% if let Some(image) = c.image %}<meta property="og:image" content="{{ image }}">
 <meta name="twitter:card" content="summary_large_image">{% endif %}
 <meta name="color-scheme" content="light dark">
@@ -56,6 +57,7 @@
   <ul class="foot-links">
     <li><a href="/search">Search</a></li>
     <li><a href="/feed.xml">RSS feed</a></li>
+    {% if c.subscribe.is_some() %}<li><a href="/subscribe">Posts by e-mail</a></li>{% endif %}
   </ul>
   <p class="foot-note">{{ c.footer_html|safe }}</p>
 </footer>

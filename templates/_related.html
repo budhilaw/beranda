@@ -1,0 +1,14 @@
+{% if !more.posts.is_empty() %}
+<section class="related" aria-labelledby="related-h">
+  <h2 class="display h3" id="related-h">{% if more.by_tag %}Related {% if p.is_blog() %}posts{% else %}work{% endif %}{% else if p.is_blog() %}More from the blog{% else %}More work{% endif %}</h2>
+  <ul class="related-list">
+    {% for r in more.posts %}
+    <li>
+      <a class="related-title" href="{{ r.url() }}">{{ r.title }}</a>
+      {% if r.is_blog() %}<p class="meta"><time datetime="{{ r.date_iso }}">{{ r.date }}</time></p>{% else if !r.work_meta().is_empty() %}<p class="meta">{{ r.work_meta() }}</p>{% endif %}
+      {% if !r.summary.is_empty() %}<p class="related-summary">{{ r.summary }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

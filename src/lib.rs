@@ -7,6 +7,7 @@ pub mod config;
 mod db;
 mod error;
 mod highlight;
+mod jobs;
 mod mail;
 mod markdown;
 mod mcp;
@@ -16,10 +17,13 @@ mod notify;
 mod public;
 mod s3;
 mod site;
+mod stats;
+mod subscribe;
 mod totp;
 mod turnstile;
 mod util;
 mod view;
+mod webauthn;
 
 use axum::{
     Router,
@@ -56,6 +60,9 @@ struct App {
     csp_analytics: HeaderValue,
     /// True while a backup started from the Settings page is still going.
     backup_busy: std::sync::atomic::AtomicBool,
+    stats: stats::Stats,
+    /// Passkey challenges handed out and not yet answered: when each expires and the account it was made for.
+    challenges: Mutex<std::collections::HashMap<String, (i64, i64)>>,
     site: RwLock<Arc<site::Site>>,
 }
 
@@ -116,6 +123,8 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
         csp: HeaderValue::from_str(&csp)?,
         csp_analytics: HeaderValue::from_str(&csp_analytics)?,
         backup_busy: std::sync::atomic::AtomicBool::new(false),
+        stats: stats::Stats::default(),
+        challenges: Mutex::default(),
         last_alert: AtomicI64::new(0),
         cfg,
         db,
@@ -129,7 +138,7 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
     });
 
     let pages = Router::new()
-        .merge(public::routes())
+        .merge(public::routes().merge(subscribe::routes()).layer(middleware::from_fn_with_state(app.clone(), stats::count)))
         .merge(admin::routes(upload_limit))
         .merge(mcp::routes())
         .route("/assets/{version}/{*name}", get(assets::serve))
@@ -163,7 +172,8 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
         .layer(middleware::from_fn_with_state(app.clone(), auth::same_origin))
         .layer(middleware::from_fn_with_state(app.clone(), view::finish))
         .with_state(app.clone());
-    backup::start(app);
+    backup::start(app.clone());
+    jobs::start(app);
     Ok((router, setup_token))
 }
 

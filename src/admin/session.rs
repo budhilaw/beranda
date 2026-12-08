@@ -120,6 +120,12 @@ struct LoginPage {
     notice: Option<&'static str>,
     no_owner: bool,
     turnstile: Option<String>,
+    /// Whether any account has a passkey, so the button only shows where it can work.
+    passkeys: bool,
+}
+
+async fn any_passkey(app: &AppState) -> Result<bool, AppError> {
+    app.db.run(|c| Ok(c.query_row("SELECT EXISTS (SELECT 1 FROM passkeys)", [], |r| r.get(0))?)).await
 }
 
 #[derive(Template)]
@@ -149,7 +155,16 @@ async fn login_form(State(app): State<AppState>, Query(q): Query<LoginQuery>) ->
         Some("welcome") => Some("Password saved. Sign in to start writing."),
         _ => None,
     };
-    let page = LoginPage { c: bare_chrome(&app), username: String::new(), error, notice, no_owner, turnstile: turnstile::site_key(&app) };
+    let passkeys = any_passkey(&app).await?;
+    let page = LoginPage {
+        c: bare_chrome(&app),
+        username: String::new(),
+        error,
+        notice,
+        no_owner,
+        turnstile: turnstile::site_key(&app),
+        passkeys,
+    };
     view::page(page)
 }
 
@@ -177,7 +192,7 @@ async fn second_factor_ok(app: &AppState, user: i64, code: String) -> Result<boo
         .await
 }
 
-async fn refuse_if_locked(app: &AppState, who: &Actor) -> Result<(), AppError> {
+pub(super) async fn refuse_if_locked(app: &AppState, who: &Actor) -> Result<(), AppError> {
     if app.limiter.blocked("login", who.ip, TRIES, WINDOW) {
         auth::log_event("login_locked", who.ip, "");
         auth::record(app, who, "login_locked", "").await?;
@@ -187,7 +202,7 @@ async fn refuse_if_locked(app: &AppState, who: &Actor) -> Result<(), AppError> {
 }
 
 /// Counts a wrong try. The one that uses up the allowance also e-mails the owner.
-async fn wrong_try(app: &AppState, who: &Actor, username: &str, detail: &str) -> Result<(), AppError> {
+pub(super) async fn wrong_try(app: &AppState, who: &Actor, username: &str, detail: &str) -> Result<(), AppError> {
     let tries = app.limiter.record("login", who.ip, WINDOW);
     // What was typed stays out of the server log: people paste passwords into the wrong box.
     auth::log_event("login_failed", who.ip, "");
@@ -226,15 +241,20 @@ async fn step_open(app: &AppState, headers: &HeaderMap) -> Result<Option<i64>, A
     Ok(hash.filter(|hash| util::ct_eq(proof, &step_proof(app, user, hash, ts))).map(|_| user))
 }
 
-async fn finish(app: &AppState, mut who: Actor, headers: &HeaderMap, user: i64, two_step: bool) -> Result<Response, AppError> {
+/// Notes the sign-in, tells the owner by e-mail and returns the new session's cookie.
+pub(super) async fn signed_in(app: &AppState, mut who: Actor, headers: &HeaderMap, user: i64, how: &str) -> Result<String, AppError> {
     app.limiter.clear("login", who.ip);
     who.user = user;
     let who = &who;
     auth::log_event("login_ok", who.ip, "");
-    auth::record(app, who, "login_ok", if two_step { "With a two-step code" } else { "" }).await?;
+    auth::record(app, who, "login_ok", how).await?;
     let account: String = app.db.run(move |c| Ok(c.query_row("SELECT username FROM users WHERE id = ?1", [user], |r| r.get(0))?)).await?;
     mail::signed_in(app, who.ip, &who.device, &account);
-    let session = auth::start_session(app, who.ip, headers, user).await?;
+    auth::start_session(app, who.ip, headers, user).await
+}
+
+async fn finish(app: &AppState, who: Actor, headers: &HeaderMap, user: i64, two_step: bool) -> Result<Response, AppError> {
+    let session = signed_in(app, who, headers, user, if two_step { "With a two-step code" } else { "" }).await?;
     let cookies = AppendHeaders([(header::SET_COOKIE, session), (header::SET_COOKIE, step_cookie(app, "", 0))]);
     Ok((cookies, Redirect::to("/admin")).into_response())
 }
@@ -248,6 +268,7 @@ async fn login(
     let who = Actor::new(ip, &headers);
     refuse_if_locked(&app, &who).await?;
     let (username, password) = (input.username.trim().to_string(), input.password);
+    let passkeys = any_passkey(&app).await?;
     let again = |error, status| {
         let page = LoginPage {
             c: bare_chrome(&app),
@@ -256,6 +277,7 @@ async fn login(
             notice: None,
             no_owner: false,
             turnstile: turnstile::site_key(&app),
+            passkeys,
         };
         view::page_with_status(status, page)
     };

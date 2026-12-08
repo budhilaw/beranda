@@ -23,7 +23,7 @@
     {% endif %}
     <div class="list-main">
       <a class="list-title" href="/admin/posts/{{ p.id }}">{{ p.title }}</a>
-      <span class="hint"><span class="status status-{{ p.status_label()|lower }}">{{ p.status_label() }}</span> <span>{{ p.date }}</span>{% if bylines && !p.author_name.is_empty() %} <span>· {{ p.author_name }}</span>{% endif %}</span>
+      <span class="hint"><span class="status status-{{ p.status_label()|lower }}">{{ p.status_label() }}</span> <span>{{ p.date }}</span>{% if let Some(t) = p.twin %} <span>· {{ p.lang|upper }}, also in {{ t.lang|upper }}</span>{% endif %}{% if bylines && !p.author_name.is_empty() %} <span>· {{ p.author_name }}</span>{% endif %}</span>
     </div>
     <a class="list-go" href="{{ p.url() }}">{% if p.is_published() && !p.is_scheduled() %}View{% else %}Preview{% endif %}</a>
   </li>

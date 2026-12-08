@@ -1,0 +1,19 @@
+{% if let Some(stamp) = c.subscribe %}
+<form class="subscribe" method="post" action="/subscribe" aria-labelledby="subscribe-h">
+  <h2 class="form-title" id="subscribe-h">New posts by e-mail</h2>
+  <p class="quiet-note">One message when a post is published, nothing else. Every message has a link to stop.</p>
+  <div class="subscribe-row">
+    <div class="field">
+      <label for="sub-email">E-mail address</label>
+      <input class="input" id="sub-email" name="email" type="email" maxlength="120" autocomplete="email" required>
+    </div>
+    <button class="button" type="submit">Subscribe</button>
+  </div>
+  <div class="trap" aria-hidden="true">
+    <label for="sub-website">Leave this field empty</label>
+    <input id="sub-website" name="website" tabindex="-1" autocomplete="off">
+  </div>
+  <input type="hidden" name="ts" value="{{ stamp.ts }}">
+  <input type="hidden" name="sig" value="{{ stamp.sig }}">
+</form>
+{% endif %}

@@ -495,6 +495,8 @@ fn as_input(app: &AppState, p: &Post, attached: &[Media]) -> posts::PostInput {
         tags: p.tags_text(),
         comments_open: p.comments_open.then(|| "on".to_string()),
         action: String::new(),
+        lang: String::new(),
+        twin_id: String::new(),
     }
 }
 
