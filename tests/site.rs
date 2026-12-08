@@ -2401,3 +2401,626 @@ async fn invitations_and_reset_links_go_out_by_e_mail_when_there_is_a_mail_serve
         assert!(home.contains(icon), "missing icon {icon}");
     }
 }
+
+impl Site {
+    async fn json(&self, path: &str, body: serde_json::Value, cookie: Option<&str>) -> Response<Body> {
+        let mut req = Request::post(path)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json");
+        if let Some(cookie) = cookie {
+            req = req.header(header::COOKIE, cookie);
+        }
+        self.send(req.body(Body::from(body.to_string())).unwrap()).await
+    }
+
+    /// Opens a page the way a browser would, so the visit is counted.
+    async fn visit(&self, path: &str, agent: &str, extra: &[(&str, &str)]) -> StatusCode {
+        let mut req = Request::get(path).header(header::USER_AGENT, agent);
+        for (name, value) in extra {
+            req = req.header(*name, *value);
+        }
+        self.send(req.body(Body::empty()).unwrap()).await.status()
+    }
+
+    fn db(&self) -> r2d2_sqlite::rusqlite::Connection {
+        let conn = r2d2_sqlite::rusqlite::Connection::open(self.dir.join("beranda.db")).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        conn
+    }
+}
+
+const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15";
+
+async fn json_of(res: Response<Body>) -> serde_json::Value {
+    serde_json::from_str(&text(res).await).unwrap()
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    base64(bytes).trim_end_matches('=').replace('+', "-").replace('/', "_")
+}
+
+fn sha256(bytes: &[u8]) -> Vec<u8> {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).to_vec()
+}
+
+/// A passkey kept in the test, standing in for a phone or a security key.
+struct Authenticator {
+    key: p256::ecdsa::SigningKey,
+    id: Vec<u8>,
+    count: u32,
+}
+
+impl Authenticator {
+    fn new(seed: u8) -> Self {
+        Authenticator { key: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(), id: vec![seed; 20], count: 0 }
+    }
+
+    fn client_data(kind: &str, challenge: &str, origin: &str) -> Vec<u8> {
+        serde_json::json!({ "type": kind, "challenge": challenge, "origin": origin, "crossOrigin": false }).to_string().into_bytes()
+    }
+
+    fn data(&mut self, flags: u8, with_key: bool) -> Vec<u8> {
+        self.count += 1;
+        let mut out = sha256(b"localhost");
+        out.push(flags);
+        out.extend_from_slice(&self.count.to_be_bytes());
+        if with_key {
+            let point = self.key.verifying_key().to_sec1_point(false);
+            let point = point.as_bytes();
+            out.extend_from_slice(&[0u8; 16]);
+            out.extend_from_slice(&(self.id.len() as u16).to_be_bytes());
+            out.extend_from_slice(&self.id);
+            out.extend_from_slice(&[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
+            out.extend_from_slice(&point[1..33]);
+            out.extend_from_slice(&[0x22, 0x58, 0x20]);
+            out.extend_from_slice(&point[33..65]);
+        }
+        out
+    }
+
+    /// What the browser sends back after `navigator.credentials.create`.
+    fn made(&mut self, challenge: &str, name: &str) -> serde_json::Value {
+        let client = Self::client_data("webauthn.create", challenge, ORIGIN);
+        let data = self.data(0x45, true);
+        serde_json::json!({ "name": name, "clientDataJSON": base64url(&client), "authenticatorData": base64url(&data) })
+    }
+
+    /// What the browser sends back after `navigator.credentials.get`.
+    fn answer(&mut self, challenge: &str, origin: &str, flags: u8) -> serde_json::Value {
+        use p256::ecdsa::signature::Signer;
+        let client = Self::client_data("webauthn.get", challenge, origin);
+        let data = self.data(flags, false);
+        let signature: p256::ecdsa::Signature = self.key.sign(&[&data[..], &sha256(&client)[..]].concat());
+        serde_json::json!({
+            "id": base64url(&self.id),
+            "clientDataJSON": base64url(&client),
+            "authenticatorData": base64url(&data),
+            "signature": base64url(signature.to_der().as_bytes()),
+        })
+    }
+}
+
+async fn login_challenge(site: &Site) -> String {
+    let options = json_of(site.json("/admin/passkey/login/options", serde_json::json!({}), None).await).await;
+    assert_eq!(options["rpId"], "localhost");
+    assert_eq!(options["userVerification"], "required");
+    options["challenge"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_passkey_signs_in_without_the_password() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    assert!(!text(site.get("/admin/login", None).await).await.contains("data-passkey-login"), "no button until a passkey exists");
+
+    let wrong = site.json("/admin/passkey/register/options", serde_json::json!({ "password": "not-the-password" }), Some(&owner)).await;
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+    assert!(json_of(wrong).await["error"].as_str().unwrap().contains("password"));
+    assert_ne!(
+        site.json("/admin/passkey/register/options", serde_json::json!({ "password": PASSWORD }), None).await.status(),
+        StatusCode::OK
+    );
+
+    let options =
+        json_of(site.json("/admin/passkey/register/options", serde_json::json!({ "password": PASSWORD }), Some(&owner)).await).await;
+    assert_eq!(options["rp"]["id"], "localhost");
+    assert_eq!(options["pubKeyCredParams"][0]["alg"], -7);
+    assert_eq!(options["authenticatorSelection"]["userVerification"], "required");
+    let challenge = options["challenge"].as_str().unwrap().to_string();
+
+    let mut phone = Authenticator::new(7);
+    let made = phone.made(&challenge, "Phone");
+    let added = site.json("/admin/passkey/register", made.clone(), Some(&owner)).await;
+    assert_eq!(added.status(), StatusCode::OK);
+    assert!(json_of(added).await["to"].as_str().unwrap().contains("n=passkey_added"));
+    assert_eq!(site.json("/admin/passkey/register", made, Some(&owner)).await.status(), StatusCode::BAD_REQUEST, "a challenge works once");
+
+    let security = text(site.get("/admin/settings?tab=security", Some(&owner)).await).await;
+    assert!(security.contains("<strong>Phone</strong>") && security.contains("Not used yet."));
+    assert!(text(site.get("/admin/login", None).await).await.contains("data-passkey-login"));
+    let again =
+        json_of(site.json("/admin/passkey/register/options", serde_json::json!({ "password": PASSWORD }), Some(&owner)).await).await;
+    assert_eq!(again["excludeCredentials"][0]["id"], base64url(&phone.id), "the browser is told which passkeys exist already");
+
+    let challenge = login_challenge(&site).await;
+    let answer = phone.answer(&challenge, ORIGIN, 0x05);
+    let res = site.json("/admin/passkey/login", answer.clone(), None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let session = cookie_of(&res);
+    assert_eq!(json_of(res).await["to"], "/admin");
+    assert_eq!(site.get("/admin", Some(&session)).await.status(), StatusCode::OK);
+    assert_eq!(site.json("/admin/passkey/login", answer, None).await.status(), StatusCode::BAD_REQUEST, "an answer can't be replayed");
+    let activity = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(activity.contains("Added a passkey") && activity.contains("With a passkey"));
+    assert!(text(site.get("/admin/settings?tab=security", Some(&owner)).await).await.contains("Last used"));
+
+    let challenge = login_challenge(&site).await;
+    let elsewhere = phone.answer(&challenge, "http://evil.example", 0x05);
+    assert_eq!(site.json("/admin/passkey/login", elsewhere, None).await.status(), StatusCode::BAD_REQUEST, "signed for another site");
+    let challenge = login_challenge(&site).await;
+    let unverified = phone.answer(&challenge, ORIGIN, 0x01);
+    assert_eq!(site.json("/admin/passkey/login", unverified, None).await.status(), StatusCode::BAD_REQUEST, "no fingerprint or PIN");
+    let challenge = login_challenge(&site).await;
+    let mut forged = Authenticator::new(9);
+    forged.id = phone.id.clone();
+    forged.count = 50;
+    assert_eq!(
+        site.json("/admin/passkey/login", forged.answer(&challenge, ORIGIN, 0x05), None).await.status(),
+        StatusCode::BAD_REQUEST,
+        "the right name with the wrong key"
+    );
+    let challenge = login_challenge(&site).await;
+    let mut cloned = Authenticator::new(7);
+    assert_eq!(
+        site.json("/admin/passkey/login", cloned.answer(&challenge, ORIGIN, 0x05), None).await.status(),
+        StatusCode::BAD_REQUEST,
+        "a counter that went backwards means a copy"
+    );
+    assert_eq!(
+        site.json("/admin/passkey/login/options", serde_json::json!({}), None).await.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "failed passkeys count against the same limit as wrong passwords"
+    );
+    let right = format!("username=owner&password={PASSWORD}");
+    assert_eq!(site.post("/admin/login", &right, None).await.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_passkey_belongs_to_one_account_and_can_be_removed() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    let key = site.key(&owner, "Robot", &["read", "write"]).await;
+
+    let mut laptop = Authenticator::new(3);
+    let asked = site.json("/admin/passkey/register/options", serde_json::json!({ "password": AUTHOR_PASSWORD }), Some(&rina)).await;
+    let challenge = json_of(asked).await["challenge"].as_str().unwrap().to_string();
+    let for_owner = site.json("/admin/passkey/register", laptop.made(&challenge, "Laptop"), Some(&owner)).await;
+    assert_eq!(for_owner.status(), StatusCode::BAD_REQUEST, "a challenge made for one account doesn't work for another");
+    let asked = site.json("/admin/passkey/register/options", serde_json::json!({ "password": AUTHOR_PASSWORD }), Some(&rina)).await;
+    let challenge = json_of(asked).await["challenge"].as_str().unwrap().to_string();
+    assert_eq!(site.json("/admin/passkey/register", laptop.made(&challenge, ""), Some(&rina)).await.status(), StatusCode::OK);
+
+    let challenge = login_challenge(&site).await;
+    let res = site.json("/admin/passkey/login", laptop.answer(&challenge, ORIGIN, 0x05), None).await;
+    let session = cookie_of(&res);
+    assert_eq!(site.get("/admin/stats", Some(&session)).await.status(), StatusCode::FORBIDDEN, "it signs in as the author it belongs to");
+    assert!(!text(site.get("/admin/settings?tab=security", Some(&owner)).await).await.contains("passkey-list"), "the owner has none");
+
+    let bearer = Request::post("/admin/passkey/register/options")
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .body(Body::from(format!("{{\"password\":\"{PASSWORD}\"}}")))
+        .unwrap();
+    assert_ne!(site.send(bearer).await.status(), StatusCode::OK, "an API key can't add a passkey");
+
+    assert_eq!(site.post("/admin/passkey/1/remove", "", Some(&owner)).await.status(), StatusCode::NOT_FOUND, "not the owner's to remove");
+    assert_eq!(site.post("/admin/passkey/1/remove", "", Some(&rina)).await.status(), StatusCode::SEE_OTHER);
+    let challenge = login_challenge(&site).await;
+    assert_eq!(site.json("/admin/passkey/login", laptop.answer(&challenge, ORIGIN, 0x05), None).await.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn related_posts_share_a_tag_and_fall_back_to_the_newest() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    for (title, tags) in [("Rust one", "rust"), ("Rust two", "rust, web"), ("Gardening", "plants"), ("Rust three", "rust")] {
+        let form = format!("kind=blog&title={}&body_md=Body&tags={}&action=publish", encode(title), encode(tags));
+        assert_eq!(site.post("/admin/posts/new", &form, Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    }
+    let page = text(site.get("/blog/rust-one", None).await).await;
+    let related = between(&page, "class=\"related\"", "</section>");
+    assert!(related.contains("Related posts") && related.contains("Rust two") && related.contains("Rust three"));
+    assert!(!related.contains("Gardening") && !related.contains(">Rust one<"));
+
+    let page = text(site.get("/blog/gardening", None).await).await;
+    let related = between(&page, "class=\"related\"", "</section>");
+    assert!(related.contains("More from the blog") && related.contains("Rust three"), "nothing shares its tag, so the newest are offered");
+
+    let lone = Site::new().await;
+    let owner = lone.owner().await;
+    lone.publish(&owner, "Alone").await;
+    assert!(!text(lone.get("/blog/alone", None).await).await.contains("class=\"related\""));
+}
+
+#[tokio::test]
+async fn saving_keeps_older_versions_that_can_be_restored() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.post("/admin/posts/new", "kind=blog&title=Notes&body_md=first+line&action=save", Some(&owner)).await;
+    let empty = text(site.get("/admin/posts/1/history", Some(&owner)).await).await;
+    assert!(empty.contains("No older versions yet"));
+
+    site.post("/admin/posts/1", "kind=blog&title=Notes&body_md=first+line%0Asecond+line&action=save", Some(&owner)).await;
+    site.post("/admin/posts/1", "kind=blog&title=Notes&body_md=first+line%0Asecond+line&tags=diary&action=save", Some(&owner)).await;
+    site.post("/admin/posts/1", "kind=blog&title=Better+notes&body_md=second+line%0Athird+line&action=save", Some(&owner)).await;
+    assert!(
+        text(site.get("/admin/posts/1", Some(&owner)).await).await.contains("2 older versions kept"),
+        "a save that changes no words keeps nothing"
+    );
+
+    let history = text(site.get("/admin/posts/1/history", Some(&owner)).await).await;
+    assert!(history.contains("history?rev=1") && history.contains("history?rev=2"));
+    let first = text(site.get("/admin/posts/1/history?rev=1", Some(&owner)).await).await;
+    assert!(first.contains("<del>Notes</del>") && first.contains("<ins>Better notes</ins>"));
+    assert!(first.contains("</span>first line</del>") && first.contains("</span>third line</ins>"));
+    assert_eq!(site.get("/admin/posts/1/history?rev=99", Some(&owner)).await.status(), StatusCode::NOT_FOUND);
+
+    let restored = site.post("/admin/posts/1/restore", "rev=1", Some(&owner)).await;
+    assert_eq!(restored.status(), StatusCode::SEE_OTHER);
+    let editor = text(site.get("/admin/posts/1", Some(&owner)).await).await;
+    assert!(editor.contains("value=\"Notes\"") && editor.contains("3 older versions kept"), "what was replaced is kept too");
+    assert!(!editor.contains("third line"));
+
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    assert_eq!(
+        site.get("/admin/posts/1/history", Some(&rina)).await.status(),
+        StatusCode::NOT_FOUND,
+        "an author sees only their own posts"
+    );
+    assert_eq!(site.post("/admin/posts/1/restore", "rev=2", Some(&rina)).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_editor_keeps_unsaved_changes() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.post("/admin/posts/new", "kind=blog&title=Draft&body_md=saved+words&action=save", Some(&owner)).await;
+
+    let kept = site.post("/admin/autosave", "post_id=1&kind=blog&title=Draft&body_md=typed+but+never+saved", Some(&owner)).await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    assert!(json_of(kept).await["kept"].as_str().unwrap().contains(':'));
+    let editor = text(site.get("/admin/posts/1", Some(&owner)).await).await;
+    assert!(editor.contains("were never saved") && editor.contains("saved words") && !editor.contains("typed but never saved"));
+    let opened = text(site.get("/admin/posts/1?draft=1", Some(&owner)).await).await;
+    assert!(opened.contains("typed but never saved") && opened.contains("Nothing is saved until"));
+    assert!(text(site.get("/blog/draft", Some(&owner)).await).await.contains("saved words"), "the post itself is untouched");
+
+    let back = site.post("/admin/autosave/discard", "post_id=1&kind=blog", Some(&owner)).await;
+    assert_eq!(location(&back), "/admin/posts/1");
+    assert!(!text(site.get("/admin/posts/1", Some(&owner)).await).await.contains("were never saved"));
+
+    site.post("/admin/autosave", "post_id=1&kind=blog&title=Draft&body_md=typed+again", Some(&owner)).await;
+    site.post("/admin/posts/1", "kind=blog&title=Draft&body_md=typed+again&action=save", Some(&owner)).await;
+    assert!(!text(site.get("/admin/posts/1", Some(&owner)).await).await.contains("were never saved"), "saving clears what was kept");
+
+    site.post("/admin/autosave", "kind=blog&title=Brand+new&body_md=not+a+post+yet", Some(&owner)).await;
+    let fresh = text(site.get("/admin/posts/new?kind=blog", Some(&owner)).await).await;
+    assert!(fresh.contains("were never saved"));
+    assert!(text(site.get("/admin/posts/new?kind=blog&draft=1", Some(&owner)).await).await.contains("not a post yet"));
+
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    assert_eq!(site.post("/admin/autosave", "post_id=1&kind=blog&title=x&body_md=y", Some(&rina)).await.status(), StatusCode::NOT_FOUND);
+    assert!(
+        !text(site.get("/admin/posts/new?kind=blog", Some(&rina)).await).await.contains("were never saved"),
+        "kept changes are per account"
+    );
+    assert_ne!(site.post("/admin/autosave", "post_id=1&kind=blog&title=x&body_md=y", None).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_post_can_have_a_twin_in_the_other_language() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.post("/admin/posts/new", "kind=blog&title=Hello&summary=A+greeting&body_md=Good+morning&tags=life&action=publish", Some(&owner))
+        .await;
+    site.publish(&owner, "Only English").await;
+
+    let made = site.post("/admin/posts/1/translate", "", Some(&owner)).await;
+    assert_eq!(location(&made), "/admin/posts/3?n=translation");
+    assert_eq!(
+        location(&site.post("/admin/posts/1/translate", "", Some(&owner)).await),
+        "/admin/posts/3?n=translation",
+        "one twin, not two"
+    );
+    let before = text(site.get("/blog/hello", None).await).await;
+    assert!(!before.contains("hreflang"), "a draft translation isn't offered to readers");
+
+    let form = "kind=blog&title=Halo&summary=Sebuah+salam&body_md=Selamat+pagi&tags=life&action=publish";
+    assert_eq!(site.post("/admin/posts/3", form, Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+
+    let english = text(site.get("/blog/hello", None).await).await;
+    assert!(english.contains("<html lang=\"en\"") && english.contains("Baca dalam Bahasa Indonesia"));
+    assert!(english.contains(&format!("<link rel=\"alternate\" hreflang=\"id\" href=\"{ORIGIN}/blog/halo\">")));
+    assert!(english.contains("hreflang=\"x-default\"") && english.contains("\"inLanguage\":\"en\""));
+    let indonesian = text(site.get("/blog/halo", None).await).await;
+    assert!(indonesian.contains("<html lang=\"id\"") && indonesian.contains("Read in English") && indonesian.contains("Selamat pagi"));
+    assert!(!between(&english, "class=\"related\"", "</section>").contains("Halo"), "the twin isn't listed as a related post");
+
+    let blog = text(site.get("/blog", None).await).await;
+    assert!(
+        blog.contains("Hello") && blog.contains("Only English") && !blog.contains("Halo"),
+        "lists show the half in the site's language"
+    );
+    let feed = text(site.get("/feed.xml", None).await).await;
+    assert!(feed.contains("/blog/hello<") && !feed.contains("/blog/halo"));
+    let sitemap = text(site.get("/sitemap.xml", None).await).await;
+    assert!(sitemap.contains("/blog/halo</loc>") && sitemap.contains("<xhtml:link rel=\"alternate\" hreflang=\"id\""));
+    let admin = text(site.get("/admin/posts?kind=blog", Some(&owner)).await).await;
+    assert!(admin.contains("also in ID") && admin.contains("also in EN"));
+
+    let unlinked = "kind=blog&title=Halo&body_md=Selamat+pagi&twin_id=0&action=publish";
+    site.post("/admin/posts/3", unlinked, Some(&owner)).await;
+    assert!(!text(site.get("/blog/hello", None).await).await.contains("hreflang"));
+    assert!(text(site.get("/blog", None).await).await.contains("Halo"), "on its own again, it is listed");
+    let relinked = "kind=blog&title=Halo&body_md=Selamat+pagi&twin_id=1&action=publish";
+    site.post("/admin/posts/3", relinked, Some(&owner)).await;
+    assert!(text(site.get("/blog/hello", None).await).await.contains("hreflang=\"id\""));
+
+    site.post("/admin/posts/3/delete", "", Some(&owner)).await;
+    assert!(!text(site.get("/blog/hello", None).await).await.contains("hreflang"), "deleting one half frees the other");
+}
+
+#[tokio::test]
+async fn page_views_are_counted_without_cookies() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Counted").await;
+    assert!(text(site.get("/admin/stats", Some(&owner)).await).await.contains("No views counted"));
+
+    let from_search = [("referer", "https://www.example-search.com/?q=beranda"), ("host", "localhost:8080")];
+    assert_eq!(site.visit("/blog/counted", BROWSER, &from_search).await, StatusCode::OK);
+    site.visit("/blog/counted", BROWSER, &[("referer", "http://localhost:8080/blog"), ("host", "localhost:8080")]).await;
+    site.visit("/", BROWSER, &[]).await;
+    site.visit("/", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", &[]).await;
+    site.visit("/", "", &[]).await;
+    site.visit("/", BROWSER, &[("sec-purpose", "prefetch")]).await;
+    site.visit("/", BROWSER, &[("cookie", owner.as_str())]).await;
+    site.visit("/blog/nothing-here", BROWSER, &[]).await;
+    site.visit("/feed.xml", BROWSER, &[]).await;
+    let page = site.send(Request::get("/blog/counted").header(header::USER_AGENT, BROWSER).body(Body::empty()).unwrap()).await;
+    assert!(page.headers().get(header::SET_COOKIE).is_none(), "counting sets no cookie");
+
+    let stats = text(site.get("/admin/stats", Some(&owner)).await).await;
+    assert!(between(&stats, "Page views</dt><dd>", "<").eq("4"), "bots, the owner, prefetches, feeds and missing pages are left out");
+    assert!(between(&stats, "Visitors</dt><dd>", "<").eq("1"));
+    assert!(stats.contains("<a href=\"/blog/counted\">Counted</a><span class=\"num\">3</span>"));
+    assert!(stats.contains("<span>example-search.com</span><span class=\"num\">1</span>") && !stats.contains(">localhost"));
+    assert!(stats.contains("class=\"chart-bar\""));
+    assert_eq!(site.get("/admin/stats?days=7", Some(&owner)).await.status(), StatusCode::OK);
+    assert!(text(site.get("/admin/stats?days=12345", Some(&owner)).await).await.contains("30 days"), "an odd period falls back");
+    let conn = site.db();
+    let kept: String = conn
+        .query_row("SELECT group_concat(sql, ' ') FROM sqlite_master WHERE name IN ('views', 'referrers', 'visitors')", [], |r| r.get(0))
+        .unwrap();
+    assert!(!kept.contains("ip") && !kept.contains("agent"), "no address or browser is stored");
+    drop(conn);
+
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    assert_eq!(site.get("/admin/stats", Some(&rina)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(site.get("/admin/stats", None).await.status(), StatusCode::SEE_OTHER);
+
+    let page = text(site.get("/admin/settings?tab=site", Some(&owner)).await).await;
+    assert!(page.contains("name=\"stats_on\" value=\"1\" checked"), "counting is on unless switched off");
+    let off = format!("section=site&name=Test&lang=en&utc_offset={}", hidden_or(&page, "utc_offset", "0"));
+    assert_eq!(site.post("/admin/settings", &off, Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    site.visit("/", BROWSER, &[]).await;
+    let stats = text(site.get("/admin/stats", Some(&owner)).await).await;
+    assert!(stats.contains("Counting is switched off") && between(&stats, "Page views</dt><dd>", "<").eq("4"));
+}
+
+fn hidden_or(html: &str, name: &str, fallback: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    html.find(&marker).map_or(fallback.to_string(), |at| html[at + marker.len()..].split('"').next().unwrap().to_string())
+}
+
+/// A mail server that accepts everything and keeps it for the test to read.
+struct Inbox {
+    port: u16,
+    messages: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Inbox {
+    fn start() -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = messages.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let kept = kept.clone();
+                std::thread::spawn(move || {
+                    let mut out = stream.try_clone().unwrap();
+                    let mut lines = BufReader::new(stream).lines();
+                    let _ = out.write_all(b"220 inbox.test ESMTP\r\n");
+                    while let Some(Ok(line)) = lines.next() {
+                        let verb = line.to_ascii_uppercase();
+                        let reply: &[u8] = if verb.starts_with("EHLO") {
+                            b"250-inbox.test\r\n250 8BITMIME\r\n"
+                        } else if verb.starts_with("DATA") {
+                            let _ = out.write_all(b"354 go on\r\n");
+                            let mut message = String::new();
+                            for line in lines.by_ref().map_while(Result::ok) {
+                                if line == "." {
+                                    break;
+                                }
+                                message.push_str(&line);
+                                message.push('\n');
+                            }
+                            kept.lock().unwrap().push(message);
+                            b"250 kept\r\n"
+                        } else if verb.starts_with("QUIT") {
+                            let _ = out.write_all(b"221 bye\r\n");
+                            break;
+                        } else {
+                            b"250 ok\r\n"
+                        };
+                        let _ = out.write_all(reply);
+                    }
+                });
+            }
+        });
+        Inbox { port, messages }
+    }
+
+    fn mail(&self) -> beranda::config::Mail {
+        beranda::config::Mail { smtp_url: format!("smtp://127.0.0.1:{}", self.port), from: "site@example.com".into(), to: String::new() }
+    }
+
+    /// Waits for the inbox to hold `count` messages and returns them with quoted-printable undone.
+    fn wait_for(&self, count: usize) -> Vec<String> {
+        for _ in 0..250 {
+            if self.messages.lock().unwrap().len() >= count {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.messages.lock().unwrap().iter().map(|m| m.replace("=\n", "").replace("=3D", "=")).collect()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn readers_subscribe_by_e_mail_and_hear_about_new_posts() {
+    let inbox = Inbox::start();
+    let mail = inbox.mail();
+    let site = Site::with(|cfg| cfg.mail = Some(mail)).await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Before anyone subscribed").await;
+    assert_eq!(site.get("/subscribe", None).await.status(), StatusCode::NOT_FOUND, "off until the owner turns it on");
+    assert!(!text(site.get("/blog", None).await).await.contains("action=\"/subscribe\""));
+    assert_eq!(site.post("/admin/settings", "section=subscribers&subscribe_on=on", Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    assert!(text(site.get("/blog", None).await).await.contains("action=\"/subscribe\""));
+    assert!(text(site.get("/blog/before-anyone-subscribed", None).await).await.contains("action=\"/subscribe\""));
+
+    let form = text(site.get("/subscribe", None).await).await;
+    let (ts, sig) = (hidden_field(&form, "ts"), hidden_field(&form, "sig"));
+    let ask = |email: &str, website: &str| format!("email={}&website={website}&ts={ts}&sig={sig}", encode(email));
+    let hasty = site.post("/subscribe", &ask("hasty@example.com", ""), None).await;
+    assert_eq!(location(&hasty), "/subscribe?sent=1", "a form sent the instant it loaded is dropped without saying so");
+    std::thread::sleep(Duration::from_millis(2100));
+    assert_eq!(location(&site.post("/subscribe", &ask("bot@example.com", "http://spam.example"), None).await), "/subscribe?sent=1");
+    let forged = format!("email=forged%40example.com&ts={ts}&sig={}", "0".repeat(32));
+    assert_eq!(location(&site.post("/subscribe", &forged, None).await), "/subscribe?sent=1");
+    let typo = site.post("/subscribe", &ask("not an address", ""), None).await;
+    assert_eq!(typo.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(typo).await.contains("look like an e-mail address"));
+
+    let asked = site.post("/subscribe", &ask("Reader@Example.com", ""), None).await;
+    assert_eq!(location(&asked), "/subscribe?sent=1");
+    assert!(text(site.get("/subscribe?sent=1", None).await).await.contains("Check your inbox"));
+    let sent = inbox.wait_for(1);
+    assert_eq!(sent.len(), 1, "only the real request was written down and answered");
+    assert!(sent[0].contains("To: Reader@Example.com") && sent[0].contains("Confirm your subscription"));
+    let link = format!("/subscribe/confirm?id=1&t={}", between(&sent[0], "/subscribe/confirm?id=1&t=", "\n").trim());
+    site.post("/subscribe", &ask("reader@example.com", ""), None).await;
+    let settings = text(site.get("/admin/settings?tab=subscribers", Some(&owner)).await).await;
+    assert!(settings.contains("0 confirmed, 1 waiting to confirm") && settings.contains("Nobody has subscribed yet"));
+
+    assert_eq!(site.get("/subscribe/confirm?id=1&t=wrong", None).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(site.get("/subscribe/confirm?id=2&t=", None).await.status(), StatusCode::NOT_FOUND);
+    assert!(text(site.get(&link, None).await).await.contains("re subscribed</h1>"));
+    assert!(text(site.get("/admin/settings?tab=subscribers", Some(&owner)).await).await.contains("Reader@Example.com"));
+
+    site.publish(&owner, "Fresh news").await;
+    site.post("/admin/posts/new", "kind=work&title=A+project&body_md=Body&action=publish", Some(&owner)).await;
+    site.db().execute("UPDATE posts SET published_at = published_at - 700 WHERE id > 1", []).unwrap();
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        if inbox.wait_for(2).len() >= 2 {
+            break;
+        }
+    }
+    let sent = inbox.wait_for(2);
+    assert_eq!(sent.len(), 2, "one message: nothing for the post from before, the repeat request or the project");
+    let news = &sent[1];
+    assert!(news.contains("Fresh news") && news.contains(&format!("{ORIGIN}/blog/fresh-news")));
+    assert!(news.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click"));
+    let leave = format!("/unsubscribe?id=1&t={}", between(news, "/unsubscribe?id=1&t=", ">").trim());
+    assert!(!leave.contains('\n'));
+
+    let asking = text(site.get(&leave, None).await).await;
+    assert!(asking.contains("Stop the e-mails?") && asking.contains("Reader@Example.com"), "opening the link removes nobody");
+    assert_eq!(site.get("/unsubscribe?id=1&t=wrong", None).await.status(), StatusCode::OK);
+    assert!(text(site.get("/admin/settings?tab=subscribers", Some(&owner)).await).await.contains("1 confirmed"));
+    let one_click = Request::post(&leave)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("List-Unsubscribe=One-Click"))
+        .unwrap();
+    assert!(text(site.send(one_click).await).await.contains("re unsubscribed</h1>"), "a mail program's own button works without the page");
+    assert!(text(site.get("/admin/settings?tab=subscribers", Some(&owner)).await).await.contains("Nobody has subscribed yet"));
+
+    site.publish(&owner, "Nobody left to tell").await;
+    site.db().execute("UPDATE posts SET published_at = published_at - 700 WHERE id > 3", []).unwrap();
+    tokio::time::sleep(Duration::from_secs(130)).await;
+    assert_eq!(inbox.wait_for(2).len(), 2);
+    let activity = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(activity.contains("Fresh news"), "the announcement is in the log");
+}
+
+#[tokio::test]
+async fn the_owner_removes_a_subscriber_and_authors_cannot_see_the_list() {
+    let inbox = Inbox::start();
+    let mail = inbox.mail();
+    let site = Site::with(|cfg| cfg.mail = Some(mail)).await;
+    let owner = site.owner().await;
+    site.post("/admin/settings", "section=subscribers&subscribe_on=on", Some(&owner)).await;
+    site.db()
+        .execute("INSERT INTO subscribers (email, created_at, asked_at, confirmed_at) VALUES ('kept@example.com', 1, 1, 2)", [])
+        .unwrap();
+    let rina = site.author(&owner, "Rina Wijaya", "rina", "rina@example.com").await;
+    assert!(!text(site.get("/admin/settings?tab=subscribers", Some(&rina)).await).await.contains("kept@example.com"));
+    assert_eq!(site.post("/admin/subscribers/1/remove", "", Some(&rina)).await.status(), StatusCode::FORBIDDEN);
+    assert!(text(site.get("/admin/settings?tab=subscribers", Some(&owner)).await).await.contains("kept@example.com"));
+    assert_eq!(site.post("/admin/subscribers/1/remove", "", Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    assert!(!text(site.get("/admin/settings?tab=subscribers", Some(&owner)).await).await.contains("kept@example.com"));
+    assert_eq!(site.post("/admin/settings", "section=subscribers", Some(&owner)).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(site.get("/subscribe", None).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_translated_pair_is_announced_once_with_both_links() {
+    let inbox = Inbox::start();
+    let mail = inbox.mail();
+    let site = Site::with(|cfg| cfg.mail = Some(mail)).await;
+    let owner = site.owner().await;
+    site.post("/admin/settings", "section=subscribers&subscribe_on=on", Some(&owner)).await;
+    site.db()
+        .execute("INSERT INTO subscribers (email, created_at, asked_at, confirmed_at) VALUES ('reader@example.com', 1, 1, 2)", [])
+        .unwrap();
+
+    site.post("/admin/posts/new", "kind=blog&title=Halo&summary=Sebuah+salam&body_md=Selamat+pagi&lang=id&action=publish", Some(&owner))
+        .await;
+    site.post("/admin/posts/1/translate", "", Some(&owner)).await;
+    site.post("/admin/posts/2", "kind=blog&title=Hello&body_md=Good+morning&action=publish", Some(&owner)).await;
+    site.db().execute("UPDATE posts SET published_at = published_at - 700 - id", []).unwrap();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    inbox.wait_for(1);
+    tokio::time::sleep(Duration::from_secs(130)).await;
+    let sent = inbox.wait_for(2);
+    assert_eq!(sent.len(), 1, "both halves went live in the same minute, and readers still get one message");
+    let message = &sent[0];
+    let english_first = message.contains("Read it here:");
+    if english_first {
+        assert!(message.contains("/blog/hello") && message.contains("Also in Bahasa Indonesia:") && message.contains("/blog/halo"));
+        assert!(message.contains("To stop:"));
+    } else {
+        assert!(
+            message.contains("Baca selengkapnya:") && message.contains("Juga dalam bahasa Inggris:") && message.contains("/blog/hello")
+        );
+        assert!(message.contains("Berhenti berlangganan:") && message.contains("Sebuah salam"));
+    }
+}
