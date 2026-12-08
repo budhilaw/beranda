@@ -942,6 +942,17 @@ main {
     gap: 18px;
     padding-bottom: 28px;
   }
+  .intro-links {
+    align-self: stretch;
+    justify-content: center;
+    gap: 12px 8px;
+  }
+  .intro-about {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    margin-right: 0;
+  }
   .portrait {
     width: min(78%, 340px);
     margin: 0 auto;
