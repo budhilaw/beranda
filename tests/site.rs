@@ -2635,6 +2635,8 @@ async fn related_posts_share_a_tag_and_fall_back_to_the_newest() {
     let related = between(&page, "class=\"related\"", "</section>");
     assert!(related.contains("Related posts") && related.contains("Rust two") && related.contains("Rust three"));
     assert!(!related.contains("Gardening") && !related.contains(">Rust one<"));
+    assert_eq!(related.matches("class=\"related-pic\"").count(), 2, "each one gets a picture or a colour block");
+    assert!(related.contains("related-blank tone-"));
 
     let page = text(site.get("/blog/gardening", None).await).await;
     let related = between(&page, "class=\"related\"", "</section>");

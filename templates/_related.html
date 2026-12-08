@@ -4,6 +4,13 @@
   <ul class="related-list">
     {% for r in more.posts %}
     <li>
+      <a class="related-pic" href="{{ r.url() }}" tabindex="-1" aria-hidden="true">
+        {% if let Some(m) = r.thumb %}
+        <img src="{{ m.thumb_url() }}" alt="" width="{{ m.thumb_width() }}" height="{{ m.thumb_height() }}" loading="lazy" decoding="async">
+        {% else %}
+        <span class="related-blank tone-{{ r.tone() }}"></span>
+        {% endif %}
+      </a>
       <a class="related-title" href="{{ r.url() }}">{{ r.title }}</a>
       {% if r.is_blog() %}<p class="meta"><time datetime="{{ r.date_iso }}">{{ r.date }}</time></p>{% else if !r.work_meta().is_empty() %}<p class="meta">{{ r.work_meta() }}</p>{% endif %}
       {% if !r.summary.is_empty() %}<p class="related-summary">{{ r.summary }}</p>{% endif %}

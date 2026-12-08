@@ -1074,7 +1074,7 @@ main {
 }
 .related-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 28px clamp(24px, 4vw, 48px);
   margin-top: 20px;
 }
@@ -1083,6 +1083,25 @@ main {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+.related-pic {
+  margin-bottom: 10px;
+}
+.related-pic img,
+.related-blank {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: var(--radius-md);
+}
+.related-pic img {
+  object-fit: cover;
+}
+.related-blank {
+  background: var(--tone);
+}
+.related-pic:active {
+  opacity: 0.85;
 }
 .related-title {
   font-family: var(--font-display);
