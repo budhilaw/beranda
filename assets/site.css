@@ -474,9 +474,9 @@ main {
   gap: 16px;
 }
 
-/* The title, the cover, the text and the photos share one column. */
+/* The title, the cover, the text and the photos all span the page width. */
 .post {
-  --measure: 44rem;
+  --measure: 100%;
   display: flex;
   flex-direction: column;
   gap: clamp(28px, 4vw, 44px);
@@ -487,6 +487,9 @@ main {
   flex-direction: column;
   gap: 16px;
   max-width: var(--measure);
+}
+.post-head .lead {
+  max-width: none;
 }
 .post-cover {
   width: 100%;

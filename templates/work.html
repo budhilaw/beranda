@@ -16,7 +16,7 @@
   </dl>
   {% endif %}
   {% if let Some(m) = p.thumb %}
-  <img class="post-cover" src="{{ m.url() }}" srcset="{{ m.srcset() }}" sizes="(min-width: 48em) 44rem, 100vw" alt="{{ m.alt }}" width="{{ m.width }}" height="{{ m.height }}" fetchpriority="high">
+  <img class="post-cover" src="{{ m.url() }}" srcset="{{ m.srcset() }}" sizes="(min-width: 78em) 75em, 100vw" alt="{{ m.alt }}" width="{{ m.width }}" height="{{ m.height }}" fetchpriority="high">
   {% endif %}
   <div class="prose">{{ p.body_html|safe }}</div>
   {% include "_media.html" %}
