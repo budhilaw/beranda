@@ -103,4 +103,10 @@ jobs:
           curl -fsSL -o cosign "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64"
           echo "$COSIGN_SHA256  cosign" | sha256sum -c -
           chmod +x cosign
-          ./cosign sign --yes "$REF"
+          # The public transparency log has short outages; try for about ten minutes.
+          for attempt in 1 2 3 4 5 6; do
+            ./cosign sign --yes "$REF" && exit 0
+            echo "signing failed (attempt $attempt)"
+            sleep $((attempt * 40))
+          done
+          exit 1
