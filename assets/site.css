@@ -474,7 +474,9 @@ main {
   gap: 16px;
 }
 
+/* The title, the cover, the text and the photos share one column. */
 .post {
+  --measure: 44rem;
   display: flex;
   flex-direction: column;
   gap: clamp(28px, 4vw, 44px);
@@ -484,17 +486,18 @@ main {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 46rem;
+  max-width: var(--measure);
 }
 .post-cover {
   width: 100%;
+  max-width: var(--measure);
   max-height: 72vh;
   object-fit: cover;
   border-radius: var(--radius-lg);
 }
 
 .prose {
-  max-width: 40em;
+  max-width: var(--measure);
 }
 .prose > * + * {
   margin-top: 1.15em;
@@ -588,6 +591,7 @@ main {
 
 .facts {
   display: flex;
+  max-width: var(--measure);
   flex-wrap: wrap;
   gap: 16px 48px;
   padding: 20px 26px;
@@ -604,6 +608,7 @@ main {
 
 .attached {
   display: grid;
+  max-width: var(--measure);
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 16px;
 }
