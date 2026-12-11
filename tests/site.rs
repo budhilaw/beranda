@@ -2016,6 +2016,19 @@ async fn a_key_with_every_permission_runs_the_whole_site() {
     fails("add_to_gallery", json!({}), "items is required").await;
     fails("add_to_gallery", json!({ "items": [{ "caption": "no photo" }] }), "Every item needs a media_id").await;
     fails("add_to_gallery", json!({ "items": "all" }), "items has to be a list").await;
+    fails("remove_from_gallery", json!({}), "media_ids, or all: true").await;
+    fails("remove_from_gallery", json!({ "media_ids": [photo_id], "all": true }), "not both").await;
+    fails("remove_from_gallery", json!({ "media_ids": ["x"] }), "whole numbers above zero").await;
+    let (failed, gone) = site.tool(&key, "remove_from_gallery", json!({ "media_ids": [photo_id, 77] })).await;
+    assert!(!failed && gone["removed"] == 1 && gone["left_in_gallery"] == 0, "{gone}");
+    assert!(!text(site.get("/gallery", None).await).await.contains("Dawn"));
+    let (_, library) = site.tool(&key, "list_media", json!({ "limit": 5 })).await;
+    assert!(library["media"][0]["id"] == photo_id, "the file stays in the library");
+    site.tool(&key, "add_to_gallery", json!({ "items": [{ "media_id": photo_id }] })).await;
+    let (failed, gone) = site.tool(&key, "remove_from_gallery", json!({ "all": true })).await;
+    assert!(!failed && gone["removed"] == 1 && gone["left_in_gallery"] == 0, "{gone}");
+    let (failed, gone) = site.tool(&key, "remove_from_gallery", json!({ "all": true })).await;
+    assert!(!failed && gone["removed"] == 0, "emptying an empty gallery is fine");
 
     let project = json!({
         "kind": "work", "title": "Harbour map", "summary": "A map of the harbour.", "body_md": "Drawn by hand.",

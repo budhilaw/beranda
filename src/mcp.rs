@@ -321,6 +321,13 @@ const TOOLS: &[Tool] = &[
         reads: false,
     },
     Tool {
+        name: "remove_from_gallery",
+        scope: "publish",
+        title: "Take photos out of the gallery",
+        about: "Takes photos off the public gallery, by media id or all at once. The files stay in the media library.",
+        reads: false,
+    },
+    Tool {
         name: "list_comments",
         scope: "comments",
         title: "List comments",
@@ -390,6 +397,13 @@ fn schema(tool: &str) -> Value {
                 },
             }),
             &["items"],
+        ),
+        "remove_from_gallery" => (
+            json!({
+                "media_ids": { "type": "array", "items": id, "minItems": 1, "maxItems": 200 },
+                "all": { "type": "boolean", "description": "true empties the gallery." },
+            }),
+            &[],
         ),
         "list_comments" => (json!({ "status": { "type": "string", "enum": ["pending", "approved", "rejected"] } }), &[]),
         "moderate_comment" => {
@@ -657,6 +671,40 @@ async fn call(app: &AppState, key: &Key, who: Actor, tool: &str, args: Args) -> 
             app.reload_site().await?;
             auth::record(app, &who, "gallery_saved", "Added photos").await?;
             Ok(json!({ "in_gallery": added, "asked": count, "note": "Only images already in the media library are added." }))
+        }
+        "remove_from_gallery" => {
+            let all = args.0.get("all").and_then(Value::as_bool).unwrap_or(false);
+            let mut ids: Vec<i64> = Vec::new();
+            for item in args.list("media_ids", 200)?.map(Vec::as_slice).unwrap_or_default() {
+                match item.as_i64().filter(|n| *n > 0) {
+                    Some(id) => ids.push(id),
+                    None => return Err(AppError::BadRequest("media_ids takes whole numbers above zero.".into())),
+                }
+            }
+            if all == !ids.is_empty() {
+                return Err(AppError::BadRequest("Give media_ids, or all: true, but not both.".into()));
+            }
+            let (removed, left) = app
+                .db
+                .run(move |c| {
+                    let tx = c.transaction()?;
+                    let mut removed = 0;
+                    if all {
+                        removed = tx.execute("DELETE FROM gallery", [])?;
+                    }
+                    for id in ids {
+                        removed += tx.execute("DELETE FROM gallery WHERE media_id = ?1", [id])?;
+                    }
+                    let left: i64 = tx.query_row("SELECT count(*) FROM gallery", [], |r| r.get(0))?;
+                    tx.commit()?;
+                    Ok((removed, left))
+                })
+                .await?;
+            app.reload_site().await?;
+            if removed > 0 {
+                auth::record(app, &who, "gallery_saved", "Removed photos").await?;
+            }
+            Ok(json!({ "removed": removed, "left_in_gallery": left, "note": "The files are still in the media library." }))
         }
         "list_comments" => {
             let status = match args.string("status", 10)?.as_deref() {

@@ -14,7 +14,7 @@ of one day to one year, and the permissions you tick:
 | Read | `list_posts`, `get_post`, `list_media` |
 | Write drafts | `save_draft` (published posts are refused) |
 | Upload photos | `upload_media` (base64, up to 8 MB), `set_media_alt` |
-| Publish | `publish_post`, `unpublish_post`, `add_to_gallery`, editing live posts |
+| Publish | `publish_post`, `unpublish_post`, `add_to_gallery`, `remove_from_gallery`, editing live posts |
 | Moderate comments | `list_comments`, `moderate_comment` |
 
 A key only sees the tools its permissions cover. No tool reaches the password,
