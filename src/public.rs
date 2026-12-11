@@ -217,6 +217,24 @@ fn form_signature(app: &AppState, post_id: i64, ts: i64) -> String {
     util::sha256_hex(&[site.secret.as_bytes(), post_id.to_string().as_bytes(), ts.to_string().as_bytes()])[..32].to_string()
 }
 
+#[derive(Debug, PartialEq)]
+enum FormAge {
+    Fresh,
+    Stale,
+    Suspect,
+}
+
+/// A form sent within three seconds of loading, or one we didn't sign, is a script's.
+/// One we did sign that is more than a day old is a person who left the tab open.
+fn form_age(ours: bool, age: i64) -> FormAge {
+    match age {
+        _ if !ours => FormAge::Suspect,
+        3..86_400 => FormAge::Fresh,
+        86_400.. => FormAge::Stale,
+        _ => FormAge::Suspect,
+    }
+}
+
 fn post_page(
     app: &AppState,
     p: Post,
@@ -275,9 +293,24 @@ async fn add_comment(
 
     let age = util::now() - input.ts;
     let genuine = util::ct_eq(&input.sig, &form_signature(&app, p.id, input.ts));
-    if !input.website.is_empty() || !genuine || !(3..86_400).contains(&age) {
+    match form_age(input.website.is_empty() && genuine, age) {
         // Looks automated. Answer as if it worked so the script learns nothing.
-        return Ok(done);
+        FormAge::Suspect => return Ok(done),
+        // A reader who left the tab open overnight gets their words back with a fresh form.
+        FormAge::Stale => {
+            let form = CommentForm {
+                name: input.name.trim().to_string(),
+                email: input.email.trim().to_string(),
+                body: input.body.trim().replace("\r\n", "\n"),
+                check_error: Some("This page had been open for over a day, so the comment wasn't sent. It's still here: send it again."),
+                ..Default::default()
+            };
+            return view::page_with_status(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                post_page(&app, p, (media, comments, more), form, false, false),
+            );
+        }
+        FormAge::Fresh => {}
     }
     if app.limiter.blocked("comment", ip, 5, 600) {
         crate::auth::log_event("comment_limited", ip, "");
@@ -786,4 +819,20 @@ async fn sitemap(State(app): State<AppState>) -> Result<Response, AppError> {
 async fn robots(State(app): State<AppState>) -> impl IntoResponse {
     // Every crawler is welcome, AI ones included; /llms.txt is the short map made for them.
     format!("User-agent: *\nDisallow: /admin\nDisallow: /mcp\nDisallow: /search\n\nSitemap: {}/sitemap.xml\n", app.cfg.base_url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FormAge, form_age};
+
+    #[test]
+    fn an_old_form_is_stale_and_a_hasty_or_forged_one_is_suspect() {
+        assert_eq!(form_age(true, 3), FormAge::Fresh);
+        assert_eq!(form_age(true, 86_399), FormAge::Fresh);
+        assert_eq!(form_age(true, 86_400), FormAge::Stale);
+        assert_eq!(form_age(true, 0), FormAge::Suspect);
+        assert_eq!(form_age(true, -5), FormAge::Suspect);
+        assert_eq!(form_age(false, 86_400), FormAge::Suspect);
+        assert_eq!(form_age(false, 60), FormAge::Suspect);
+    }
 }
