@@ -118,11 +118,13 @@ jobs:
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read
     steps:
       - name: Tell the ops group
         env:
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
           SUBJECT: ${{ github.event.head_commit.message }}
           CHECK: ${{ needs.check.result }}
@@ -135,9 +137,10 @@ jobs:
           esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
           short=$(printf '%s' "$GITHUB_SHA" | cut -c1-7)
           subject=$(printf '%s' "$SUBJECT" | head -n 1 | cut -c1-72 | esc)
+          link="<a href=\"$RUN_URL\">Open the run</a>"
           failed=""
           for job in check:$CHECK image:$IMAGE coverage:$COVERAGE publish:$PUBLISH; do
-            [ "${job#*:}" = success ] || failed="$failed ${job%%:*}"
+            case "${job#*:}" in failure|cancelled) failed="$failed ${job%%:*}" ;; esac
           done
           if [ -z "$failed" ]; then
             title="Published · beranda $short"
@@ -145,13 +148,25 @@ jobs:
           else
             title="Build failed · beranda $short"
             detail="Failed $failed"
+            # Point straight at the job and step that broke.
+            jobs=$(curl -fsS -m 20 -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" || true)
+            broken=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.conclusion == "failure")][0] // empty')
+            if [ -n "$broken" ]; then
+              step=$(printf '%s' "$broken" | jq -r '[.steps[] | select(.conclusion == "failure")][0].name // empty' | cut -c1-60 | esc)
+              url=$(printf '%s' "$broken" | jq -r '.html_url')
+              name=$(printf '%s' "$broken" | jq -r '.name' | esc)
+              [ -n "$step" ] && detail="$detail
+          Step    $step"
+              link="<a href=\"$url\">Open the failed job: $name</a>"
+            fi
           fi
           text="<b>$title</b>
           <pre>Commit  $subject
           $detail
           UTC     $(TZ=UTC date '+%a %d %b %Y, %H:%M')
           WIB     $(TZ=Asia/Jakarta date '+%a %d %b %Y, %H:%M')</pre>
-          <a href=\"$RUN_URL\">Open the run</a>"
+          $link"
           curl -fsS -m 20 -o /dev/null "https://api.telegram.org/bot$TOKEN/sendMessage" \
             --data-urlencode "chat_id=$CHAT" \
             --data-urlencode message_thread_id=5 \
