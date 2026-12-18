@@ -110,3 +110,51 @@ jobs:
             sleep $((attempt * 40))
           done
           exit 1
+
+  # Reports the outcome of a push to main in the Deploys topic of the ops group.
+  # The server picks a published image up by itself and reports when it is live.
+  notify:
+    needs: [check, image, coverage, publish]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Tell the ops group
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+          CHECK: ${{ needs.check.result }}
+          IMAGE: ${{ needs.image.result }}
+          COVERAGE: ${{ needs.coverage.result }}
+          PUBLISH: ${{ needs.publish.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$TOKEN" ] && [ -n "$CHAT" ] || { echo "no Telegram settings, skipping"; exit 0; }
+          esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+          short=$(printf '%s' "$GITHUB_SHA" | cut -c1-7)
+          subject=$(printf '%s' "$SUBJECT" | head -n 1 | cut -c1-72 | esc)
+          failed=""
+          for job in check:$CHECK image:$IMAGE coverage:$COVERAGE publish:$PUBLISH; do
+            [ "${job#*:}" = success ] || failed="$failed ${job%%:*}"
+          done
+          if [ -z "$failed" ]; then
+            title="Published · beranda $short"
+            detail="Next    the server goes live within 2 min"
+          else
+            title="Build failed · beranda $short"
+            detail="Failed $failed"
+          fi
+          text="<b>$title</b>
+          <pre>Commit  $subject
+          $detail
+          UTC     $(TZ=UTC date '+%a %d %b %Y, %H:%M')
+          WIB     $(TZ=Asia/Jakarta date '+%a %d %b %Y, %H:%M')</pre>
+          <a href=\"$RUN_URL\">Open the run</a>"
+          curl -fsS -m 20 -o /dev/null "https://api.telegram.org/bot$TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$CHAT" \
+            --data-urlencode message_thread_id=5 \
+            --data-urlencode parse_mode=HTML \
+            --data-urlencode link_preview_options='{"is_disabled":true}' \
+            --data-urlencode "text=$text"
