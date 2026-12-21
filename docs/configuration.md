@@ -140,15 +140,20 @@ Links: both end up in the structured data.
 ## The status report
 
 For your own monitoring. Set `BERANDA_OPS_TOKEN` to a long random string and
-two addresses answer a request that carries it as `Authorization: Bearer …`:
+these addresses answer a request that carries it as `Authorization: Bearer …`:
 
 - `/ops/status` checks the database, both storage buckets and the last backup,
   and says whether mail and the human check are set up.
 - `/ops/comments` gives the number of comments waiting and the five newest,
   without e-mail addresses.
 
-Both only read. Without the token, or with a wrong one, they answer 404 like
-any address that doesn't exist.
+Both only read. One more address changes something: a `POST` to `/ops/backup`
+starts a backup to the bucket, the same as the button under Settings, and a
+`GET` there says whether it is still going and how the last one went. It
+refuses to start another within five minutes of a good one.
+
+Without the token, or with a wrong one, all of them answer 404 like any
+address that doesn't exist.
 
 ## Google Analytics
 

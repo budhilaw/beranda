@@ -175,6 +175,12 @@ pub fn spawn(app: &AppState, who: crate::auth::Actor) -> bool {
     true
 }
 
+/// Seconds since the last backup that went through, if there was one.
+pub async fn since_last_good(app: &AppState) -> Result<Option<i64>, AppError> {
+    let (at, ok) = app.db.run(|c| Ok((setting(c, "backup_last_at")?.parse::<i64>().ok(), setting(c, "backup_last_ok")? == "1"))).await?;
+    Ok(at.filter(|_| ok).map(|at| util::now() - at))
+}
+
 pub fn busy(app: &AppState) -> bool {
     app.backup_busy.load(std::sync::atomic::Ordering::SeqCst)
 }

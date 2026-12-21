@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::Body,
-    http::{Request, Response, StatusCode, header},
+    http::{Method, Request, Response, StatusCode, header},
 };
 use beranda::config::Config;
 use http_body_util::BodyExt;
@@ -3050,7 +3050,12 @@ const OPS_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
 impl Site {
     async fn ops(&self, path: &str, token: Option<&str>) -> Response<Body> {
-        let mut req = Request::builder().uri(path);
+        self.ops_as(Method::GET, path, token).await
+    }
+
+    /// The way a monitor calls: a token, and no origin or cookie.
+    async fn ops_as(&self, method: Method, path: &str, token: Option<&str>) -> Response<Body> {
+        let mut req = Request::builder().method(method).uri(path);
         if let Some(token) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
@@ -3113,6 +3118,52 @@ async fn the_status_report_tells_working_storage_from_broken() {
     let photos = report["checks"].as_array().unwrap().iter().find(|c| c["name"] == "Photo storage").unwrap();
     assert_eq!(photos["state"], "failing");
     assert!(!report.to_string().contains("test-secret"), "keys stay out of the report");
+}
+
+#[tokio::test]
+async fn the_monitoring_token_starts_a_backup_and_then_has_to_wait() {
+    let bare = Site::with(|cfg| cfg.ops_token = Some(OPS_TOKEN.into())).await;
+    let off: serde_json::Value =
+        serde_json::from_str(&text(bare.ops_as(Method::POST, "/ops/backup", Some(OPS_TOKEN)).await).await).unwrap();
+    assert_eq!(off["state"], "off", "nowhere to send one without a bucket");
+
+    let cloud = Cloud::start().await;
+    let storage = cloud.storage("vault");
+    let site = Site::with(|cfg| {
+        cfg.storage = Some(storage);
+        cfg.ops_token = Some(OPS_TOKEN.into());
+    })
+    .await;
+    let owner = site.owner().await;
+    for method in [Method::GET, Method::POST] {
+        assert_eq!(site.ops_as(method.clone(), "/ops/backup", None).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(site.ops_as(method, "/ops/backup", Some(&format!("{OPS_TOKEN}0"))).await.status(), StatusCode::NOT_FOUND);
+    }
+    assert_eq!(site.post("/ops/backup", "", Some(&owner)).await.status(), StatusCode::NOT_FOUND, "a signed-in owner is not a token");
+    assert!(cloud.keys("vault/db/").is_empty());
+
+    let res = site.ops_as(Method::POST, "/ops/backup", Some(OPS_TOKEN)).await;
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    let started: serde_json::Value = serde_json::from_str(&text(res).await).unwrap();
+    assert_eq!(started["state"], "started");
+    let mut state = serde_json::Value::Null;
+    for _ in 0..200 {
+        state = serde_json::from_str(&text(site.ops("/ops/backup", Some(OPS_TOKEN)).await).await).unwrap();
+        if state["busy"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(state["busy"], false, "the backup never finished");
+    assert_eq!(state["ok"], true, "{state}");
+    assert_eq!(cloud.keys("vault/db/").len(), 1);
+
+    let again: serde_json::Value =
+        serde_json::from_str(&text(site.ops_as(Method::POST, "/ops/backup", Some(OPS_TOKEN)).await).await).unwrap();
+    assert_eq!(again["state"], "recent");
+    assert_eq!(cloud.keys("vault/db/").len(), 1, "no second copy inside the wait");
+    let log = text(site.get("/admin/settings?tab=activity", Some(&owner)).await).await;
+    assert!(log.contains("Backed up to the bucket") && log.contains("Monitoring token"), "the owner can see who asked");
 }
 
 #[tokio::test]

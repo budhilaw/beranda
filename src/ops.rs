@@ -1,7 +1,14 @@
-//! A read-only report for the owner's own monitoring: how the things the site depends on are doing,
-//! and which comments came in. Off unless `BERANDA_OPS_TOKEN` is set, and then open only to that token.
+//! A report for the owner's own monitoring: how the things the site depends on are doing and which
+//! comments came in. It can also start a backup, and that is the only thing it changes.
+//! Off unless `BERANDA_OPS_TOKEN` is set, and then open only to that token.
 
-use crate::{AppState, backup, error::AppError, mail, util};
+use crate::{
+    AppState,
+    auth::{Actor, ClientIp},
+    backup,
+    error::AppError,
+    mail, util,
+};
 use axum::{
     Router,
     extract::State,
@@ -16,9 +23,14 @@ use std::time::{Duration, Instant};
 const RECENT: i64 = 5;
 const EXCERPT_CHARS: usize = 160;
 const BUCKET_WAIT: Duration = Duration::from_secs(8);
+/// A leaked token can't fill the bucket: one backup on request, then a wait.
+const BACKUP_GAP: i64 = 300;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/ops/status", get(status)).route("/ops/comments", get(comments))
+    Router::new()
+        .route("/ops/status", get(status))
+        .route("/ops/comments", get(comments))
+        .route("/ops/backup", get(backup_state).post(backup_now))
 }
 
 /// A wrong token and no token set look the same from outside: the page isn't there.
@@ -98,6 +110,28 @@ async fn status(State(app): State<AppState>, headers: HeaderMap) -> Result<Respo
         "up_seconds": util::now() - app.started,
         "checks": [database, photos, vault, backups, mail, human],
     })))
+}
+
+/// Starts a backup and answers at once; `backup_state` says how it went.
+async fn backup_now(State(app): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap) -> Result<Response, AppError> {
+    allowed(&app, &headers)?;
+    if app.cfg.backup_bucket().is_none() {
+        return Ok(reply(json!({ "state": "off", "note": "no backup bucket set" })));
+    }
+    if let Some(ago) = backup::since_last_good(&app).await?.filter(|ago| *ago < BACKUP_GAP) {
+        let wait = (BACKUP_GAP - ago + 59) / 60;
+        return Ok(reply(
+            json!({ "state": "recent", "note": format!("one was made {} min ago, the next can start in {wait} min", ago / 60) }),
+        ));
+    }
+    let started = backup::spawn(&app, Actor::unsigned(ip, "Monitoring token".into()));
+    Ok(reply(json!({ "state": if started { "started" } else { "running" }, "note": "" })))
+}
+
+async fn backup_state(State(app): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {
+    allowed(&app, &headers)?;
+    let status = backup::status(&app).await?;
+    Ok(reply(json!({ "busy": backup::busy(&app), "ok": status.ok, "note": status.note, "last": status.last })))
 }
 
 fn excerpt(body: &str) -> String {

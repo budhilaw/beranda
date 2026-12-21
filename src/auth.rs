@@ -512,7 +512,10 @@ pub fn log_event(event: &str, ip: IpAddr, detail: &str) {
 pub async fn same_origin(State(app): State<AppState>, req: Request, next: Next) -> Response {
     // The API door signs requests with a key in a header and checks the origin itself.
     // A mail program's unsubscribe button posts with no origin at all; the token in its link is the proof there.
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || matches!(req.uri().path(), "/mcp" | "/unsubscribe") {
+    // The monitoring report is the same: no cookie is read, only its bearer token.
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        || matches!(req.uri().path(), "/mcp" | "/unsubscribe" | "/ops/backup")
+    {
         return next.run(req).await;
     }
     let headers = req.headers();
