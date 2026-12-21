@@ -126,8 +126,26 @@ struct Invite {
 }
 
 impl SettingsPage {
+    fn may_open(&self, name: &str) -> bool {
+        TABS.iter().any(|t| t.0 == name && (self.me.owner || !t.2))
+    }
+
+    /// Each group this account can open something in: its name, the tab its link goes to, and whether it holds the open tab.
+    fn groups(&self) -> Vec<(&'static str, &'static str, bool)> {
+        GROUPS
+            .iter()
+            .filter_map(|(name, tabs)| Some((*name, tabs.iter().copied().find(|t| self.may_open(t))?, tabs.contains(&self.tab))))
+            .collect()
+    }
+
+    fn group(&self) -> &'static str {
+        GROUPS.iter().find(|g| g.1.contains(&self.tab)).map_or("", |g| g.0)
+    }
+
+    /// The tabs beside the open one.
     fn tabs(&self) -> Vec<(&'static str, &'static str)> {
-        TABS.iter().filter(|t| self.me.owner || !t.2).map(|t| (t.0, t.1)).collect()
+        let beside = GROUPS.iter().find(|g| g.1.contains(&self.tab)).map_or(&[][..], |g| g.1);
+        beside.iter().filter(|name| self.may_open(name)).filter_map(|name| TABS.iter().find(|t| t.0 == *name)).map(|t| (t.0, t.1)).collect()
     }
 }
 
@@ -184,7 +202,7 @@ const TABS: &[(&str, &str, bool)] = &[
     ("home", "Home page", true),
     ("about", "About", true),
     ("links", "Links", true),
-    ("site", "Site", true),
+    ("site", "General", true),
     ("icons", "Icons", true),
     ("profile", "Profile", false),
     ("authors", "Authors", true),
@@ -195,6 +213,14 @@ const TABS: &[(&str, &str, bool)] = &[
     ("activity", "Activity", true),
     ("backup", "Backup", true),
     ("keys", "API keys", true),
+];
+
+/// Fourteen tabs in one row was a wall of words, so the page shows the groups and then one group's tabs.
+const GROUPS: &[(&str, &[&str])] = &[
+    ("Pages", &["home", "about", "links"]),
+    ("Site", &["site", "icons", "mail", "backup"]),
+    ("Account", &["profile", "security", "devices", "keys", "activity"]),
+    ("People", &["authors", "subscribers"]),
 ];
 
 /// The tab asked for, or the first one this account may open.

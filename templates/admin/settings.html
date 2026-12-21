@@ -2,7 +2,15 @@
 {% block title %}Settings{% endblock %}
 {% block content %}
 <h1 class="display page-title">Settings</h1>
+{% let groups = self.groups() %}
+{% let alone = groups.len() <= 1 %}
+{% if !alone %}
 <nav class="subnav" aria-label="Settings">
+  {% for g in groups %}<a href="/admin/settings?tab={{ g.1 }}"{% if g.2 %} aria-current="true"{% endif %}>{{ g.0 }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+<nav class="subnav-in{% if alone %} subnav-alone{% endif %}" aria-label="{{ self.group() }} settings">
   {% for t in self.tabs() %}<a href="/admin/settings?tab={{ t.0 }}"{% if tab == t.0 %} aria-current="page"{% endif %}>{{ t.1 }}</a>
   {% endfor %}
 </nav>
@@ -88,7 +96,7 @@
 <form class="panel pane" method="post" action="/admin/settings">
   <input type="hidden" name="section" value="site">
   <div class="pane-head">
-    <h2 class="panel-title">Site</h2>
+    <h2 class="panel-title">General</h2>
     <p class="hint">Details for search engines, dates and comments.</p>
   </div>
     <div class="field">

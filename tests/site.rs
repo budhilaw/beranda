@@ -3167,6 +3167,49 @@ async fn the_monitoring_token_starts_a_backup_and_then_has_to_wait() {
 }
 
 #[tokio::test]
+async fn settings_tabs_are_grouped_and_every_tab_is_reachable() {
+    let site = Site::new().await;
+    let owner = site.owner().await;
+    let home = text(site.get("/admin/settings", Some(&owner)).await).await;
+    for group in ["Pages", "Site", "Account", "People"] {
+        assert!(home.contains(&format!(">{group}</a>")), "{group} is offered");
+    }
+    assert!(home.contains("tab=about") && !home.contains("tab=devices"), "only the open group's tabs are listed");
+
+    let mut seen = Vec::new();
+    for first in ["home", "site", "profile", "authors"] {
+        let page = text(site.get(&format!("/admin/settings?tab={first}"), Some(&owner)).await).await;
+        let nav = page.split("class=\"subnav-in").nth(1).unwrap().split("</nav>").next().unwrap().to_string();
+        for link in nav.split("tab=").skip(1) {
+            seen.push(link.split('"').next().unwrap().to_string());
+        }
+    }
+    seen.sort();
+    let mut all = [
+        "about",
+        "activity",
+        "authors",
+        "backup",
+        "devices",
+        "home",
+        "icons",
+        "keys",
+        "links",
+        "mail",
+        "profile",
+        "security",
+        "site",
+        "subscribers",
+    ];
+    all.sort();
+    assert_eq!(seen, all);
+    for tab in all {
+        let page = text(site.get(&format!("/admin/settings?tab={tab}"), Some(&owner)).await).await;
+        assert!(page.contains(&format!("tab={tab}\" aria-current=\"page\"")), "{tab} marks itself");
+    }
+}
+
+#[tokio::test]
 async fn the_comment_report_leaves_addresses_and_rejected_comments_out() {
     let site = Site::with(|cfg| cfg.ops_token = Some(OPS_TOKEN.into())).await;
     let owner = site.owner().await;

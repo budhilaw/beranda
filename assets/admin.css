@@ -429,6 +429,36 @@ body.admin:not(.bare) .admin-main {
 .subnav a:focus-visible {
   outline-offset: -2px;
 }
+.subnav-in {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: -14px;
+}
+.subnav-in.subnav-alone {
+  margin-top: -10px;
+}
+.subnav-in a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+.subnav-in a:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+.subnav-in a:active,
+.subnav-in a[aria-current] {
+  border-color: transparent;
+  background: var(--tone);
+  color: var(--ink);
+}
 .pane-head {
   display: flex;
   flex-direction: column;
