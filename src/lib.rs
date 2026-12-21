@@ -14,6 +14,7 @@ mod mcp;
 mod media;
 mod models;
 mod notify;
+mod ops;
 mod public;
 mod s3;
 mod site;
@@ -55,6 +56,7 @@ struct App {
     image_gate: tokio::sync::Semaphore,
     last_notice: AtomicI64,
     last_alert: AtomicI64,
+    started: i64,
     csp: HeaderValue,
     /// The same policy with Google Analytics let through, for public pages when an id is set.
     csp_analytics: HeaderValue,
@@ -126,6 +128,7 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
         stats: stats::Stats::default(),
         challenges: Mutex::default(),
         last_alert: AtomicI64::new(0),
+        started: util::now(),
         cfg,
         db,
         assets: assets::Assets::load(),
@@ -141,6 +144,7 @@ pub async fn build(cfg: config::Config) -> anyhow::Result<(Router, Option<String
         .merge(public::routes().merge(subscribe::routes()).layer(middleware::from_fn_with_state(app.clone(), stats::count)))
         .merge(admin::routes(upload_limit))
         .merge(mcp::routes())
+        .merge(ops::routes())
         .route("/assets/{version}/{*name}", get(assets::serve))
         .route("/healthz", get(|| async { "ok" }))
         .fallback(|| async { error::AppError::NotFound })

@@ -140,6 +140,7 @@ fn config(dir: &std::path::Path) -> Config {
         turnstile: None,
         storage: None,
         video_uploads: true,
+        ops_token: None,
     }
 }
 
@@ -3043,4 +3044,102 @@ async fn a_translated_pair_is_announced_once_with_both_links() {
         );
         assert!(message.contains("Berhenti berlangganan:") && message.contains("Sebuah salam"));
     }
+}
+
+const OPS_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+impl Site {
+    async fn ops(&self, path: &str, token: Option<&str>) -> Response<Body> {
+        let mut req = Request::builder().uri(path);
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+}
+
+#[tokio::test]
+async fn the_status_report_opens_only_to_its_token() {
+    let site = Site::new().await;
+    assert_eq!(site.ops("/ops/status", Some(OPS_TOKEN)).await.status(), StatusCode::NOT_FOUND, "off until a token is set");
+
+    let site = Site::with(|cfg| cfg.ops_token = Some(OPS_TOKEN.into())).await;
+    let owner = site.owner().await;
+    for path in ["/ops/status", "/ops/comments"] {
+        assert_eq!(site.ops(path, None).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(site.ops(path, Some("0123456789abcdef0123456789abcdeX")).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(site.ops(path, Some(&format!("{OPS_TOKEN}0"))).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(site.get(path, Some(&owner)).await.status(), StatusCode::NOT_FOUND, "a signed-in owner is not a token");
+        assert_eq!(site.post(path, "", Some(&owner)).await.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    let res = site.ops("/ops/status", Some(OPS_TOKEN)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    let report: serde_json::Value = serde_json::from_str(&text(res).await).unwrap();
+    let state = |name: &str| {
+        let found = report["checks"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no {name} check"));
+        found["state"].as_str().unwrap().to_string()
+    };
+    assert_eq!(state("Database"), "ok");
+    assert_eq!(state("Photo storage"), "off");
+    assert_eq!(state("Backups"), "off");
+    assert!(report["up_seconds"].as_i64().unwrap() >= 0);
+}
+
+#[tokio::test]
+async fn the_status_report_tells_working_storage_from_broken() {
+    let cloud = Cloud::start().await;
+    let storage = cloud.storage("vault");
+    let site = Site::with(|cfg| {
+        cfg.storage = Some(storage);
+        cfg.ops_token = Some(OPS_TOKEN.into());
+    })
+    .await;
+    let report: serde_json::Value = serde_json::from_str(&text(site.ops("/ops/status", Some(OPS_TOKEN)).await).await).unwrap();
+    let checks = report["checks"].as_array().unwrap();
+    for name in ["Photo storage", "Backup storage"] {
+        assert_eq!(checks.iter().find(|c| c["name"] == name).unwrap()["state"], "ok", "{name}: {report}");
+    }
+
+    let mut gone = cloud.storage("vault");
+    gone.endpoint = "http://127.0.0.1:9".into();
+    let site = Site::with(|cfg| {
+        cfg.storage = Some(gone);
+        cfg.ops_token = Some(OPS_TOKEN.into());
+    })
+    .await;
+    let report: serde_json::Value = serde_json::from_str(&text(site.ops("/ops/status", Some(OPS_TOKEN)).await).await).unwrap();
+    let photos = report["checks"].as_array().unwrap().iter().find(|c| c["name"] == "Photo storage").unwrap();
+    assert_eq!(photos["state"], "failing");
+    assert!(!report.to_string().contains("test-secret"), "keys stay out of the report");
+}
+
+#[tokio::test]
+async fn the_comment_report_leaves_addresses_and_rejected_comments_out() {
+    let site = Site::with(|cfg| cfg.ops_token = Some(OPS_TOKEN.into())).await;
+    let owner = site.owner().await;
+    site.publish(&owner, "Open thread").await;
+    for (name, body) in [("Ana", "First words"), ("Budi", "Unwanted words"), ("Citra", "Newest   words\nover two lines")] {
+        assert_eq!(beranda_test_comment(&site, name, "reader@example.com", body).await, StatusCode::SEE_OTHER);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    site.post("/admin/comments/1", "action=approve", Some(&owner)).await;
+    site.post("/admin/comments/2", "action=reject", Some(&owner)).await;
+
+    let res = site.ops("/ops/comments", Some(OPS_TOKEN)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = text(res).await;
+    assert!(!body.contains("example.com/") && !body.contains("reader@") && !body.contains("Unwanted"), "{body}");
+    let report: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(report["waiting"], 1);
+    let recent = report["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0]["author"], "Citra");
+    assert_eq!(recent[0]["excerpt"], "Newest words over two lines");
+    assert_eq!(recent[0]["waiting"], true);
+    assert_eq!(recent[0]["url"], format!("{ORIGIN}/blog/open-thread"));
+    assert_eq!(recent[1]["author"], "Ana");
+    assert_eq!(recent[1]["waiting"], false);
+    assert_eq!(report["queue"], format!("{ORIGIN}/admin/comments"));
 }

@@ -39,6 +39,7 @@ fn settings_that_only_make_sense_together_are_refused_at_start() {
         (vec![("BERANDA_NOTIFY_URL", "ftp://example.com/hook")], "BERANDA_NOTIFY_URL must start with"),
         (vec![("BERANDA_SMTP_URL", "smtps://mail.example.com")], "BERANDA_SMTP_URL and BERANDA_MAIL_FROM together"),
         (vec![("BERANDA_TURNSTILE_SITE_KEY", "site")], "BERANDA_TURNSTILE_SITE_KEY and BERANDA_TURNSTILE_SECRET together"),
+        (vec![("BERANDA_OPS_TOKEN", "too-short")], "BERANDA_OPS_TOKEN must be at least 32 characters"),
         (vec![("BERANDA_S3_ENDPOINT", "storage.example.com")], "BERANDA_S3_ENDPOINT must start with"),
         (s3.to_vec(), "needs BERANDA_S3_ACCESS_KEY"),
         ([&keys[..], &[("BERANDA_MEDIA_BUCKET", "photos")]].concat(), "BERANDA_MEDIA_BUCKET and BERANDA_MEDIA_URL together"),
@@ -89,6 +90,7 @@ fn commands_explain_themselves_when_used_wrongly() {
         ("BERANDA_BACKUP_BUCKET", "vault".into()),
         ("BERANDA_TRUST_PROXY", "1".into()),
         ("BERANDA_VIDEO_UPLOADS", "true".into()),
+        ("BERANDA_OPS_TOKEN", "0123456789abcdef0123456789abcdef".into()),
     ];
     let out = beranda(&dir).envs(full).arg("healthcheck").output().unwrap();
     assert!(!out.status.success());

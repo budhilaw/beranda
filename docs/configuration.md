@@ -24,6 +24,7 @@ All optional, read from the environment.
 | `BERANDA_MEDIA_URL` | empty | The address that bucket is served from, like `https://media.example.com`. Needed with the bucket. |
 | `BERANDA_BACKUP_BUCKET` | empty | Private bucket for database backups. Turns on the schedule under Settings, Backup. |
 | `BERANDA_VIDEO_UPLOADS` | `0` | `1` lets MP4 and WebM files be uploaded. Off, video is a YouTube link on its own line in a post. |
+| `BERANDA_OPS_TOKEN` | empty | At least 32 characters. Opens the status report to whoever sends it. See below. |
 
 Everything else (name, headline, portrait, site icon, image for shared links,
 links, time zone, comments on or off) is in the admin under Settings.
@@ -135,6 +136,19 @@ Markdown at its own address plus `.md`, like `/blog/hello.md`.
 
 Fill in the description under Settings, Site and the links under Settings,
 Links: both end up in the structured data.
+
+## The status report
+
+For your own monitoring. Set `BERANDA_OPS_TOKEN` to a long random string and
+two addresses answer a request that carries it as `Authorization: Bearer …`:
+
+- `/ops/status` checks the database, both storage buckets and the last backup,
+  and says whether mail and the human check are set up.
+- `/ops/comments` gives the number of comments waiting and the five newest,
+  without e-mail addresses.
+
+Both only read. Without the token, or with a wrong one, they answer 404 like
+any address that doesn't exist.
 
 ## Google Analytics
 

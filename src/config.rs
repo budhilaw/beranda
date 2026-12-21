@@ -13,6 +13,8 @@ pub struct Config {
     pub storage: Option<Storage>,
     /// Off by default: video goes on YouTube and is embedded by its link.
     pub video_uploads: bool,
+    /// Opens the read-only status report under `/ops/` to whoever sends this token. Unset, the report doesn't exist.
+    pub ops_token: Option<String>,
 }
 
 /// S3-compatible storage (Cloudflare R2). Photos go to one public bucket, database backups to a private one.
@@ -89,6 +91,8 @@ impl Config {
                 backup_bucket: Some(var("BERANDA_BACKUP_BUCKET", "")).filter(|b| !b.is_empty()),
             })
         };
+        let ops_token = Some(var("BERANDA_OPS_TOKEN", "")).filter(|t| !t.is_empty());
+        anyhow::ensure!(ops_token.as_ref().is_none_or(|t| t.len() >= 32), "BERANDA_OPS_TOKEN must be at least 32 characters");
         Ok(Self {
             addr,
             data_dir: PathBuf::from(var("BERANDA_DATA", "data")),
@@ -100,6 +104,7 @@ impl Config {
             turnstile,
             storage,
             video_uploads: matches!(var("BERANDA_VIDEO_UPLOADS", "0").as_str(), "1" | "true"),
+            ops_token,
         })
     }
 
