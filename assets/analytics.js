@@ -8,9 +8,11 @@
   }
   gtag("consent", "default", { ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" });
   gtag("js", new Date());
-  gtag("config", id);
+  // A GTM- id is a Google tag that carries its own configuration, and loads from a different address.
+  var container = id.indexOf("GTM-") === 0;
+  if (!container) gtag("config", id);
   var tag = document.createElement("script");
   tag.async = true;
-  tag.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(id);
+  tag.src = "https://www.googletagmanager.com/" + (container ? "gtm.js" : "gtag/js") + "?id=" + encodeURIComponent(id);
   document.head.appendChild(tag);
 })();

@@ -1507,6 +1507,11 @@ async fn analytics_load_only_on_public_pages_and_only_when_set() {
     let missing = site.get("/admin/nothing-here", Some(&owner)).await;
     assert!(!csp(&missing).contains("google") && !text(missing).await.contains("analytics.js"));
 
+    let tag = site.post("/admin/settings", "section=site&utc_offset=%2B07%3A00&ga_id=gtm-ab12cd3", Some(&owner)).await;
+    assert_eq!(tag.status(), StatusCode::SEE_OTHER, "the id Google's install screen shows is taken too");
+    assert!(text(site.get("/", None).await).await.contains("analytics.js\" data-id=\"GTM-AB12CD3\""));
+    assert!(script.contains("gtm.js"));
+
     site.post("/admin/settings", "section=site&utc_offset=%2B07%3A00&ga_id=", Some(&owner)).await;
     assert!(!text(site.get("/", None).await).await.contains("analytics.js"));
 }

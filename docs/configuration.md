@@ -138,9 +138,9 @@ Links: both end up in the structured data.
 
 ## Google Analytics
 
-Paste a measurement ID (`G-…`) under Settings, Site. Public pages then load
-Google's tag, and the content policy on those pages allows it. The admin never
-loads it. Visitors whose browser sends Do Not Track or Global Privacy Control
+Paste a measurement ID (`G-…`) or a Google tag ID (`GTM-…`) under Settings,
+Site. Public pages then load Google's tag, and the content policy on those
+pages allows it. The admin never loads it. Visitors whose browser sends Do Not Track or Global Privacy Control
 are skipped. An empty field turns it off and the stricter policy returns.
 
 ## The footer line

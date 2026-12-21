@@ -118,9 +118,9 @@
       <p class="hint">The last line of every page. <code>{year}</code> and <code>{name}</code> fill themselves in, and <code>[label](https://address)</code> makes a link. Empty shows the line in grey above.</p>
     </div>
     <div class="field">
-      <label for="s-ga">Google Analytics measurement ID <span class="optional">(optional)</span></label>
+      <label for="s-ga">Google Analytics ID <span class="optional">(optional)</span></label>
       <input class="input" id="s-ga" name="ga_id" value="{{ s.ga_id }}" maxlength="24" placeholder="G-XXXXXXXXXX" autocapitalize="characters" spellcheck="false">
-      <p class="hint">Found in Google Analytics under Admin, Data streams. With an ID here, public pages load Google's script; the admin never does. Visitors whose browser sends Do Not Track or Global Privacy Control are skipped. Empty turns analytics off.</p>
+      <p class="hint">The measurement ID under Admin, Data streams, or the <code>GTM-</code> ID Google shows when it asks you to install its tag. With an ID here, public pages load Google's script; the admin never does. Visitors whose browser sends Do Not Track or Global Privacy Control are skipped. Empty turns analytics off.</p>
     </div>
   <div class="savebar"><button class="button" type="submit">Save site details</button></div>
 </form>

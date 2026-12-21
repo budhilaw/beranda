@@ -415,7 +415,7 @@ async fn save_settings(
     } else if smtp_on && input.smtp_from.trim().parse::<lettre::message::Mailbox>().is_err() {
         Some("The From address has to be an e-mail address, like site@example.com.")
     } else if has("site") && !ga_id.is_empty() && site::clean_ga_id(ga_id).is_none() {
-        Some("A measurement ID starts with G- and has letters and digits after it, like G-AB12CD34EF.")
+        Some("The ID starts with G- or GTM- and has letters and digits after it, like G-AB12CD34EF.")
     } else if has("site") && input.footer.chars().count() > 300 {
         Some("Keep the footer under 300 characters.")
     } else if schedule && every.is_none() {

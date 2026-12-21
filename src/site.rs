@@ -118,10 +118,10 @@ pub fn footer_html(raw: &str, year: i64, name: &str) -> String {
     out
 }
 
-/// A measurement id as Google writes it, like G-AB12CD34EF.
+/// A measurement id (G-AB12CD34EF) or a Google tag id (GTM-AB12CD3), as Google writes them.
 pub fn clean_ga_id(input: &str) -> Option<String> {
     let id = input.trim().to_uppercase();
-    let tail = id.strip_prefix("G-")?;
+    let tail = id.strip_prefix("GTM-").or_else(|| id.strip_prefix("G-"))?;
     ((4..=20).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(id)
 }
 
